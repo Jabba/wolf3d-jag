@@ -217,7 +217,32 @@ def build_graph(dir_, ext, info, endian):
 # ---------------------------------------------------------------------------
 # Maps: headers in target order, plane data as in the file (Carmack/RLEW)
 
-def build_maps(dir_, ext, info, endian):
+def read_floorceil(path, nmaps):
+    """floorceil.txt: one line per level, 'LEVEL FLOOR CEILING' (level from 1,
+    VSWAP wall page numbers, 0 = plain colour). '#' starts a comment."""
+    table = {}
+    for n, line in enumerate(open(path), 1):
+        f = line.split('#')[0].split()
+        if not f:
+            continue
+        if len(f) != 3 or not all(x.isdigit() for x in f):
+            sys.exit('mkpak: %s:%d: expected LEVEL FLOOR CEILING' % (path, n))
+        lvl, fl, ce = map(int, f)
+        if not 1 <= lvl <= nmaps or fl > 255 or ce > 255:
+            sys.exit('mkpak: %s:%d: level 1..%d, textures 0..255' % (path, n, nmaps))
+        table[lvl - 1] = (fl, ce)
+    return table
+
+
+def flat_plane(value, rlewtag, words=64 * 64):
+    """A map plane with one value everywhere, compressed as id_ca expects
+    (Carmack around RLEW; plain words only, so no Carmack codes)."""
+    assert value >> 8 not in (0xA7, 0xA8)
+    rlew = struct.pack('<4H', words * 2, rlewtag, words, value)
+    return struct.pack('<H', len(rlew)) + rlew
+
+
+def build_maps(dir_, ext, info, endian, floorceil=None):
     mhead = open(os.path.join(dir_, 'maphead.' + ext), 'rb').read()
     gmaps = open(os.path.join(dir_, 'gamemaps.' + ext), 'rb').read()
     rlewtag = le16(mhead, 0)
@@ -246,15 +271,25 @@ def build_maps(dir_, ext, info, endian):
         o.u16(width); o.u16(height)
         o.raw(name)
         assert len(o.b) - hdr == info['sizeof_maptype']
+        planes = [gmaps[starts[p]:starts[p] + lengths[p]] if starts[p] > 0 else None
+                  for p in range(3)]
+        if floorceil and m in floorceil:
+            # textured floor/ceiling (USE_FLOORCEILINGTEX): plane 2 holds
+            # ceiling << 8 | floor for every tile
+            fl, ce = floorceil[m]
+            planes[2] = flat_plane(ce << 8 | fl, rlewtag)
+            starts = (starts[0], starts[1], 1)
+            lengths = (lengths[0], lengths[1], len(planes[2]))
+            struct.pack_into(o.e + 'H', o.b, hdr + 12 + 4, len(planes[2]))
         for p in range(3):
             # maps the data doesn't have point at offset 0 / garbage; upstream
             # reads their header but never their planes
-            if (p >= info['MAPPLANES'] or starts[p] <= 0
-                    or starts[p] + lengths[p] > len(gmaps)):
+            if (p >= info['MAPPLANES'] or planes[p] is None
+                    or (starts[p] > 1 and starts[p] + lengths[p] > len(gmaps))):
                 continue
             o.pad(2)
             struct.pack_into(o.e + 'i', o.b, hdr + 4 * p, len(o.b))
-            o.raw(gmaps[starts[p]:starts[p] + lengths[p]])
+            o.raw(planes[p])
     return o.b
 
 
@@ -332,6 +367,7 @@ def main():
     ap.add_argument('--adlibpcm', help='AdLib sounds as PCM (tools/adlib2pcm)')
     ap.add_argument('--musicpcm', help='music as ADPCM (adlib2pcm music)')
     ap.add_argument('-o', '--output', required=True)
+    ap.add_argument('--floorceil', help='floor/ceiling textures per level (floorceil.txt)')
     args = ap.parse_args()
 
     info = json.load(open(args.info))
@@ -343,10 +379,15 @@ def main():
             sys.exit('mkpak: missing %s.%s in %s (lower-case names expected)'
                      % (name, ext, d))
 
+    floorceil = None
+    if args.floorceil:
+        if info['MAPPLANES'] < 3:
+            sys.exit('mkpak: --floorceil needs a build with USE_FLOORCEILINGTEX (FLOORS=1)')
+        floorceil = read_floorceil(args.floorceil, info['NUMMAPS'])
     sections = [
         (b'VSWAP', build_vswap(os.path.join(d, 'vswap.' + ext), args.endian)),
         (b'GRAPH', build_graph(d, ext, info, args.endian)),
-        (b'MAPS', build_maps(d, ext, info, args.endian)),
+        (b'MAPS', build_maps(d, ext, info, args.endian, floorceil)),
         (b'AUDIO', build_audio(d, ext, info, args.endian)),
     ]
     if args.adlibpcm:

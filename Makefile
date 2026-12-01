@@ -9,7 +9,17 @@ JCC     := $(JCROSS)gcc
 JOBJCOPY:= $(JCROSS)objcopy
 RMAC    := $(JAGTC)/bin/rmac
 
+# FLOORS=1: textured floor and ceiling (Wolf4SDL's USE_FLOORCEILINGTEX), one
+# texture each per level from FLOORCEIL (LEVEL FLOOR CEILING per line).
+# Built in build/floors, so the plain build and its tests are untouched.
+FLOORS  ?=
+ifeq ($(FLOORS),1)
+BUILD   := build/floors
+FEATURE_CFLAGS := -DUSE_FLOORCEILINGTEX
+FLOORCEIL ?= $(abspath tools/mkpak/floorceil-wl1.txt)
+else
 BUILD   := build
+endif
 
 JCFLAGS := -m68000 -O2 -fomit-frame-pointer -ffreestanding -nostdlib \
            -Wall -Wextra -std=gnu99
@@ -24,14 +34,17 @@ DATA    ?= data/wl1
 # Game sources: everything in src/ except optional upstream extras that the
 # port does not build and the OPL emulator (host only, not used).
 GAME_SRCS := $(filter-out src/opl3.c src/wl_atmos.c \
-               src/wl_cloudsky.c src/wl_dir3dspr.c src/wl_floorceiling.c \
+               src/wl_cloudsky.c src/wl_dir3dspr.c \
                src/wl_parallax.c src/wl_shade.c, $(wildcard src/*.c))
+ifneq ($(FLOORS),1)
+GAME_SRCS := $(filter-out src/wl_floorceiling.c, $(GAME_SRCS))
+endif
 
 HOSTCC      ?= gcc
 HOSTCXX     ?= g++
 HOSTCFLAGS  := -std=gnu99 -O2 -g -Wall -Wpointer-arith -Wreturn-type -Wwrite-strings \
                -Wno-missing-braces -Isrc -DWOLF_GEN_TABLES
-HOSTCFLAGS  += $(HOST_EXTRA)
+HOSTCFLAGS  += $(HOST_EXTRA) $(FEATURE_CFLAGS)
 SDL_CFLAGS  := $(shell pkg-config --cflags sdl2)
 SDL_LIBS    := $(shell pkg-config --libs sdl2)
 
@@ -153,7 +166,7 @@ all: jag-hello host host-headless
 # chunk constants of the variant selected in src/version.h
 $(BUILD)/gfxinfo: tools/mkpak/gfxinfo.c src/version.h src/wl_def.h
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=gnu99 -Isrc $< -o $@
+	$(HOSTCC) -std=gnu99 -Isrc $(FEATURE_CFLAGS) $< -o $@
 $(BUILD)/gfxinfo.json: $(BUILD)/gfxinfo
 	$< > $@
 
@@ -172,16 +185,17 @@ $(BUILD)/musicpcm.bin: $(BUILD)/adlib2pcm $(BUILD)/gfxinfo.json $(wildcard $(DAT
 	   $(DATA)/audiot.$$(python3 -c "import json;print(json.load(open('$(BUILD)/gfxinfo.json'))['variant'])") \
 	   $$(python3 -c "import json;i=json.load(open('$(BUILD)/gfxinfo.json'));print(i['STARTMUSIC'], i['NUMSNDCHUNKS']-i['STARTMUSIC'])") $@
 
-MKPAK := python3 tools/mkpak/mkpak.py --info $(BUILD)/gfxinfo.json --data $(DATA) --adlibpcm $(BUILD)/adlibpcm.bin --musicpcm $(BUILD)/musicpcm.bin
+MKPAK := python3 tools/mkpak/mkpak.py --info $(BUILD)/gfxinfo.json --data $(DATA) --adlibpcm $(BUILD)/adlibpcm.bin --musicpcm $(BUILD)/musicpcm.bin \
+         $(if $(wildcard $(FLOORCEIL)),--floorceil $(FLOORCEIL))
 
 ## pak: big-endian asset pack for the Jaguar (and the m68k QEMU build)
 pak: $(BUILD)/assets-be.pak
-$(BUILD)/assets-be.pak: $(BUILD)/gfxinfo.json $(BUILD)/adlibpcm.bin $(BUILD)/musicpcm.bin tools/mkpak/mkpak.py $(wildcard $(DATA)/*)
+$(BUILD)/assets-be.pak: $(BUILD)/gfxinfo.json $(BUILD)/adlibpcm.bin $(BUILD)/musicpcm.bin tools/mkpak/mkpak.py $(wildcard $(DATA)/*) $(wildcard $(FLOORCEIL))
 	$(MKPAK) --endian big -o $@
 
 ## pak-host: little-endian pack for x86 host builds (--pak option)
 pak-host: $(BUILD)/assets-le.pak
-$(BUILD)/assets-le.pak: $(BUILD)/gfxinfo.json $(BUILD)/adlibpcm.bin $(BUILD)/musicpcm.bin tools/mkpak/mkpak.py $(wildcard $(DATA)/*)
+$(BUILD)/assets-le.pak: $(BUILD)/gfxinfo.json $(BUILD)/adlibpcm.bin $(BUILD)/musicpcm.bin tools/mkpak/mkpak.py $(wildcard $(DATA)/*) $(wildcard $(FLOORCEIL))
 	$(MKPAK) --endian little -o $@
 
 ## test-pak: demos from packs only (no data files): x86 and big-endian m68k
@@ -243,7 +257,7 @@ $(BUILD)/crashtest.elf: $(JAG_SYS_OBJS) $(BUILD)/jag/boot/boot-crash.o $(BUILD)/
 ## jag: the game for the Jaguar -> build/wolf3d.j64 (data from $(DATA))
 JAG_GAME_OBJS := $(GAME_SRCS:src/%.c=$(BUILD)/jaggame/%.o) $(BUILD)/jaggame/gen/wl_tables.o \
                  $(BUILD)/jag/plat_jag.o $(BUILD)/jag/jag_eeprom.o $(BUILD)/jag/gpu_walls.o $(BUILD)/jag/dsp_sound.o $(BUILD)/jaggame/host/plat_raycast.o
-JAG_GAME_CFLAGS := $(JCFLAGS) $(JAG_EXTRA) -DJAGUAR -DWOLF_GEN_TABLES -Isrc -Wno-missing-braces -Wno-format \
+JAG_GAME_CFLAGS := $(JCFLAGS) $(JAG_EXTRA) $(FEATURE_CFLAGS) -DJAGUAR -DWOLF_GEN_TABLES -Isrc -Wno-missing-braces -Wno-format \
                    -Wno-sign-compare -Wno-unused-parameter -Wno-implicit-fallthrough \
                    -Wno-missing-field-initializers -Wno-unused-but-set-variable -Wno-type-limits
 
@@ -263,7 +277,8 @@ jag: $(BUILD)/wolf3d.j64
 ## -> build/wolf3d-<variant>.j64 (tools/checkdata.py checks the version)
 rom:
 	@variant=$$(python3 tools/checkdata.py "$(DATA)" $(BUILD)/data) || exit 1; \
-	 $(MAKE) --no-print-directory DATA=$(BUILD)/data $(BUILD)/wolf3d.j64 && \
+	 $(MAKE) --no-print-directory DATA=$(BUILD)/data \
+	     $(if $(filter 1,$(FLOORS)),FLOORCEIL=$(abspath $(FLOORCEIL))) $(BUILD)/wolf3d.j64 && \
 	 cp $(BUILD)/wolf3d.j64 $(BUILD)/wolf3d-$$variant.j64 && \
 	 echo "ROM: $(BUILD)/wolf3d-$$variant.j64 (contains your game data: do not share it)"
 

@@ -1,0 +1,17 @@
+# floorceil-wl1.txt: floor and ceiling texture per level for the shareware
+# episode, used by FLOORS=1 builds (textured floor/ceiling). One line per
+# level: LEVEL FLOOR CEILING, with VSWAP wall page numbers (0 = the plain
+# colour; levels without a line keep the colours). Shareware v1.4 has wall
+# textures in pages 0-55 and 98-105.
+#
+# SPDX-License-Identifier: GPL-2.0-or-later
+1   1   22
+2   3   22
+3   1   15
+4   53  23
+5   3   29
+6   1   22
+7   53  15
+8   3   23
+9   53  22
+10  1   31
