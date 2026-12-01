@@ -1,0 +1,409 @@
+/* plat_jag.c: Jaguar platform backend (see plat.h).
+ * Video: double-buffered 8bpp framebuffers + CLUT (jag_sys.c). Time: Jerry
+ * timer 1 at 70 Hz. Data: the asset pack in ROM. Input (step 08) and sound
+ * (steps 13-14) are stubs for now.
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+
+#include <malloc.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <string.h>
+#include "../plat.h"
+#include "../pak.h"
+#include "jag.h"
+
+extern const uint8_t __pak_start[], __pak_end[];
+
+/* ---- lifecycle ------------------------------------------------------------ */
+
+void plat_early_init(void)
+{
+    jag_init();
+    jag_con_clear(0);
+    pak_open(__pak_start, (uint32_t)(__pak_end - __pak_start));
+}
+
+extern const uint32_t gpu_walls[], gpu_walls_end[];
+extern const uint32_t dsp_sound[], dsp_sound_end[];
+
+static void sfx_init(void);
+
+void plat_init(void)
+{
+    jag_gpu_run(gpu_walls, gpu_walls_end);
+    sfx_init();
+}
+
+/* ---- 3D view: walls and sprites drawn by the GPU (src/jag/gpu_walls.s) - */
+
+static void gpu_command(uint32_t cmd, const void *table, int n, uint8_t *vbuf,
+                        int pitch, int viewheight)
+{
+    while (jag_mailbox.cmd)             /* previous command still running */
+        ;
+    jag_mailbox.arg[0] = (uint32_t)table;
+    jag_mailbox.arg[1] = (uint32_t)n;
+    jag_mailbox.arg[2] = (uint32_t)vbuf;
+    jag_mailbox.arg[3] = (uint32_t)pitch;
+    jag_mailbox.arg[4] = (uint32_t)viewheight;
+    __asm__ volatile ("" ::: "memory"); /* the table is complete */
+    jag_mailbox.cmd = cmd;              /* no wait: see plat_gpu_sync */
+}
+
+void plat_gpu_sync(void)
+{
+    while (jag_mailbox.cmd)
+        ;
+    __asm__ volatile ("" ::: "memory");
+}
+
+void plat_draw_sprites(const plat_spritecol_t *cols, int n, uint8_t *vbuf,
+                       int pitch, int viewheight)
+{
+    /* not used by the game any more (plat_draw_shapes draws sprites) */
+    (void)cols; (void)n; (void)vbuf; (void)pitch; (void)viewheight;
+    jag_fatal("plat_draw_sprites is not implemented on the Jaguar");
+}
+
+void plat_draw_shapes(const plat_shape_t *s, int n, const int32_t *wallheight,
+                      int viewwidth, uint8_t *vbuf, int pitch, int viewheight)
+{
+    if (n <= 0)
+        return;
+    while (jag_mailbox.cmd)
+        ;
+    jag_mailbox.arg[5] = (uint32_t)wallheight;
+    jag_mailbox.result = (uint32_t)viewwidth;   /* cmd 4 reads it as input */
+    gpu_command(4, s, n, vbuf, pitch, viewheight);
+}
+
+void plat_fill(uint8_t *dst, int pitch, int w, int h, uint8_t color)
+{
+    if (h <= 0 || w <= 0)
+        return;
+    plat_gpu_sync();
+    if (pitch == JAG_SCREENW && !((uintptr_t)dst & 7) && !(w & 7))
+        jag_blit_fill(dst, w, h, color);
+    else
+        for (int y = 0; y < h; y++, dst += pitch)
+            memset(dst, color, w);
+}
+
+/* raycast on the GPU (cmd 3); JAG_RAYCAST_C uses the 68000 C version */
+_Static_assert(offsetof(plat_raycast_t, ncols) == 88
+               && offsetof(plat_raycast_t, min_wallheight) == 92
+               && offsetof(plat_raycast_t, pwall) == 96
+               && offsetof(plat_raycast_t, pwalltile) == 116,
+               "gpu_walls.s expects this plat_raycast_t layout");
+
+void plat_raycast(plat_raycast_t *r)
+{
+#ifdef JAG_RAYCAST_C
+    plat_raycast_c(r);
+#else
+    if (((uintptr_t)r | (uintptr_t)r->finetangent | (uintptr_t)r->hwall
+         | (uintptr_t)r->vwall | (uintptr_t)r->hdoor | (uintptr_t)r->vdoor
+         | (uintptr_t)r->cols | (uintptr_t)r->wallheight) & 3)
+        jag_fatal("plat_raycast: tables must be 4-byte aligned");
+#ifdef JAG_RAYCAST_CHECK
+    static uint8_t vis[64 * 64];
+    static plat_wallcol_t cols[320];
+    static int32_t wh[320];
+    plat_raycast_t c = *r;
+    memcpy(vis, r->spotvis, sizeof vis);
+    c.spotvis = vis; c.cols = cols; c.wallheight = wh;
+    plat_raycast_c(&c);
+#endif
+    plat_gpu_sync();
+    jag_mailbox.arg[0] = (uint32_t)r;
+    __asm__ volatile ("" ::: "memory");
+    jag_mailbox.cmd = 3;
+    while (jag_mailbox.cmd)
+        ;
+    __asm__ volatile ("" ::: "memory");
+#ifdef JAG_RAYCAST_CHECK
+    {
+        char buf[200];
+        const char *what = 0;
+        int i = 0;
+        if (r->ncols != c.ncols) what = "ncols";
+        else if (r->min_wallheight != c.min_wallheight) what = "minwh";
+        if (!what)
+            for (i = 0; i < r->viewwidth; i++)
+                if (r->wallheight[i] != wh[i]) { what = "wallheight"; break; }
+        if (!what)
+            for (i = 0; i < c.ncols; i++)
+                if (r->cols[i].x != cols[i].x || r->cols[i].src != cols[i].src
+                    || r->cols[i].h != cols[i].h) { what = "col"; break; }
+        if (!what)
+            for (i = 0; i < 4096; i++)
+                if (r->spotvis[i] != vis[i]) { what = "spotvis"; break; }
+        if (what)
+        {
+            int j = i < 320 ? i : 0;
+            siprintf(buf, "RAYCAST %s i=%d\nGPU n=%ld min=%ld x=%ld src=%lx h=%ld wh=%ld\n"
+                     "C   n=%ld min=%ld x=%ld src=%lx h=%ld wh=%ld\nvis %d %d",
+                     what, i, r->ncols, r->min_wallheight, r->cols[j].x,
+                     (long)r->cols[j].src, r->cols[j].h, r->wallheight[j],
+                     c.ncols, c.min_wallheight, cols[j].x, (long)cols[j].src,
+                     cols[j].h, wh[j], i < 4096 ? r->spotvis[i] : 0, i < 4096 ? vis[i] : 0);
+            jag_fatal(buf);
+        }
+    }
+#endif
+#endif
+}
+
+void plat_draw_walls(const plat_wallcol_t *cols, int n, uint8_t *vbuf,
+                     int pitch, int viewheight)
+{
+    if (n > 0)
+        gpu_command(1, cols, n, vbuf, pitch, viewheight);
+}
+
+void plat_shutdown(void)
+{
+}
+
+void plat_debug_print(const char *s)
+{
+    jag_con_puts(s);
+}
+
+void plat_exit(int code, const char *msg)
+{
+    if (msg && *msg)
+        jag_fatal(msg);
+    (void)code;
+    jag_fatal("The game has ended.");
+}
+
+extern size_t jag_heap_free(void);
+
+uint32_t plat_free_ram(void)
+{
+    /* never handed to malloc + free inside malloc's arena */
+    struct mallinfo mi = mallinfo();
+    return (uint32_t)(jag_heap_free() + mi.fordblks);
+}
+
+void plat_demotest_report(const char *text)
+{
+    __asm__ volatile ("move.w #0x2700,%%sr" ::: "cc");
+    jag_con_clear(0);
+    jag_con_color(15, 0);
+    jag_con_puts("WOLF3D-JAG DEMO SYNC TEST\n\n");
+    jag_con_puts(text);
+    jag_video_poll_forever();
+}
+
+/* ---- video ---------------------------------------------------------------- */
+
+void plat_set_palette(const wlcolor_t *pal)
+{
+    uint16_t clut[256];
+    for (int i = 0; i < 256; i++)
+        clut[i] = (uint16_t)(((pal[i].r >> 3) << 11) | ((pal[i].b >> 3) << 6) | (pal[i].g >> 2));
+    jag_queue_clut(clut);
+}
+
+void plat_present(const uint8_t *pixels)
+{
+    plat_gpu_sync();
+    uint8_t *back = jag_backbuffer();
+#ifdef JAG_NO_BLITTER
+    memcpy(back, pixels, JAG_SCREENW * JAG_SCREENH);
+#else
+    if (((uintptr_t)pixels & 7) == 0)
+        jag_blit_copy_screen(back, pixels);
+    else
+        memcpy(back, pixels, JAG_SCREENW * JAG_SCREENH);
+#endif
+    jag_flip();
+}
+
+void plat_read_screen(uint8_t *pixels)
+{
+    plat_gpu_sync();
+    jag_backbuffer();                   /* waits for a pending flip */
+    memcpy(pixels, jag_framebuffer(), JAG_SCREENW * JAG_SCREENH);
+}
+
+/* ---- time ----------------------------------------------------------------- */
+
+uint32_t plat_timecount(void)
+{
+    return jag_timecount;
+}
+
+uint32_t plat_time_ms(void)
+{
+    /* rounded up, so that plat_time_ms() * 7 / 100 == plat_timecount() */
+    return (jag_timecount * 100 + 6) / 7;
+}
+
+uint32_t plat_prof_us(void)
+{
+    return jag_prof_us();
+}
+
+void plat_delay_ms(int ms)
+{
+    if (ms <= 0)
+        return;
+    uint32_t tics = ((uint32_t)ms * 7 + 99) / 100;
+    uint32_t start = jag_timecount;
+    while (jag_timecount - start < tics)
+        ;
+}
+
+/* ---- input: joypad buttons become key events ------------------------------
+ * Gameplay keys of the PC version, which the menus also understand:
+ *   D-pad = arrows, A = Ctrl (fire / select / yes), B = Space (open /
+ *   select), C = Alt (strafe / back / no), Option = Esc (menu),
+ *   Pause = Pause, keypad 1-9 = 1-9 (weapons), 0 = Shift (run),
+ *   # = Enter, * = Tab. */
+
+static const struct { uint8_t scan, ascii; } padkeys[JAG_PAD_NUMBUTTONS] = {
+    [JAG_PAD_UP]     = { 0x48, 0 },   [JAG_PAD_DOWN]  = { 0x50, 0 },
+    [JAG_PAD_LEFT]   = { 0x4b, 0 },   [JAG_PAD_RIGHT] = { 0x4d, 0 },
+    [JAG_PAD_A]      = { 0x1d, 0 },   [JAG_PAD_B]     = { 0x39, ' ' },
+    [JAG_PAD_C]      = { 0x38, 0 },   [JAG_PAD_OPTION] = { 0x01, 27 },
+    [JAG_PAD_PAUSE]  = { 0x61, 0 },
+    [JAG_PAD_0]      = { 0x2a, 0 },
+    [JAG_PAD_1] = { 0x02, '1' }, [JAG_PAD_2] = { 0x03, '2' }, [JAG_PAD_3] = { 0x04, '3' },
+    [JAG_PAD_4] = { 0x05, '4' }, [JAG_PAD_5] = { 0x06, '5' }, [JAG_PAD_6] = { 0x07, '6' },
+    [JAG_PAD_7] = { 0x08, '7' }, [JAG_PAD_8] = { 0x09, '8' }, [JAG_PAD_9] = { 0x0a, '9' },
+    [JAG_PAD_STAR]   = { 0x0f, 9 },   [JAG_PAD_HASH]  = { 0x1c, 13 },
+};
+
+static uint32_t pad_reported;       /* state already sent as events */
+
+int plat_poll_event(plat_event_t *ev)
+{
+    uint32_t now = jag_pad;
+    uint32_t changed = now ^ pad_reported;
+    if (!changed)
+    {
+        ev->type = PLAT_EV_NONE;
+        return 0;
+    }
+    for (int b = 0; b < JAG_PAD_NUMBUTTONS; b++)
+    {
+        if (!(changed & (1u << b)))
+            continue;
+        pad_reported ^= 1u << b;
+        int down = (now >> b) & 1;
+        ev->type = down ? PLAT_EV_KEYDOWN : PLAT_EV_KEYUP;
+        ev->scan = padkeys[b].scan;
+        ev->ascii = down ? padkeys[b].ascii : 0;
+        return 1;
+    }
+    ev->type = PLAT_EV_NONE;
+    return 0;
+}
+
+/* ---- sound effects: the DSP mixer (src/jag/dsp_sound.s) ------------------
+ * Channel table in DSP RAM, 6 longwords per channel (see dsp_sound.s). */
+
+#define SFX_OUTRATE 20774u           /* 26.59 MHz / (64 * 20) */
+#define SFX_CHANNELS ((volatile uint32_t *)0xF1BF00)
+enum { CH_BASE, CH_POS, CH_STEP, CH_LEN, CH_LVOL, CH_RVOL, CH_SIZE };
+/* music state, 6 longwords after the channels (see dsp_sound.s) */
+#define MUSIC_STATE ((volatile uint32_t *)0xF1BF80)
+enum { MU_BASE, MU_POS, MU_LEN, MU_PRED, MU_INDEX, MU_VOL, MU_PHASE, MU_PREV };
+
+static void sfx_init(void)
+{
+    for (int c = 0; c < PLAT_SFX_CHANNELS; c++)
+        for (int i = 0; i < CH_SIZE; i++)
+            SFX_CHANNELS[c * CH_SIZE + i] = 0;
+    for (int i = 0; i < 8; i++)
+        MUSIC_STATE[i] = 0;
+    MUSIC_STATE[MU_VOL] = 16;
+    jag_dsp_run(dsp_sound, dsp_sound_end);
+}
+
+void plat_sfx_play(int c, const uint8_t *pcm, int len, int rate, int lvol, int rvol)
+{
+    if (c < 0 || c >= PLAT_SFX_CHANNELS || len <= 0)
+        return;
+    volatile uint32_t *ch = SFX_CHANNELS + c * CH_SIZE;
+    ch[CH_LEN] = 0;                     /* idle while it is set up */
+    ch[CH_BASE] = (uint32_t)pcm;
+    ch[CH_POS] = 0;
+    ch[CH_STEP] = ((uint32_t)rate << 16) / SFX_OUTRATE;
+    ch[CH_LVOL] = (uint32_t)lvol;
+    ch[CH_RVOL] = (uint32_t)rvol;
+    ch[CH_LEN] = (uint32_t)len;         /* armed */
+}
+
+void plat_sfx_play16(int c, const int16_t *pcm, int len, int rate, int lvol, int rvol)
+{
+    if (c < 0 || c >= PLAT_SFX_CHANNELS || len <= 0)
+        return;
+    volatile uint32_t *ch = SFX_CHANNELS + c * CH_SIZE;
+    ch[CH_LEN] = 0;
+    ch[CH_BASE] = (uint32_t)pcm | 0x80000000u;  /* bit 31: 16-bit samples */
+    ch[CH_POS] = 0;
+    ch[CH_STEP] = ((uint32_t)rate << 16) / SFX_OUTRATE;
+    ch[CH_LVOL] = (uint32_t)lvol;
+    ch[CH_RVOL] = (uint32_t)rvol;
+    ch[CH_LEN] = (uint32_t)len;
+}
+
+void plat_sfx_set_volume(int c, int lvol, int rvol)
+{
+    if (c < 0 || c >= PLAT_SFX_CHANNELS)
+        return;
+    SFX_CHANNELS[c * CH_SIZE + CH_LVOL] = (uint32_t)lvol;
+    SFX_CHANNELS[c * CH_SIZE + CH_RVOL] = (uint32_t)rvol;
+}
+
+void plat_sfx_stop(int c)
+{
+    if (c >= 0 && c < PLAT_SFX_CHANNELS)
+        SFX_CHANNELS[c * CH_SIZE + CH_LEN] = 0;
+}
+
+int plat_sfx_playing(int c)
+{
+    if (c < 0 || c >= PLAT_SFX_CHANNELS)
+        return 0;
+    return SFX_CHANNELS[c * CH_SIZE + CH_LEN] != 0;
+}
+
+/* ---- music: the ADPCM voice of the DSP mixer ---------------------------- */
+
+void plat_music_play(const uint8_t *adpcm, uint32_t nsamples, uint32_t pos, int pred, int index)
+{
+    MUSIC_STATE[MU_LEN] = 0;            /* off while it is set up */
+    for (volatile int i = 0; i < 300; i++)  /* > 1 sample: an interrupt that */
+        ;                               /* saw the old len has stored its state */
+    MUSIC_STATE[MU_BASE] = (uint32_t)adpcm;
+    MUSIC_STATE[MU_POS] = pos;
+    MUSIC_STATE[MU_PRED] = (uint32_t)pred;
+    MUSIC_STATE[MU_INDEX] = (uint32_t)index;
+    MUSIC_STATE[MU_PHASE] = 0;
+    MUSIC_STATE[MU_PREV] = (uint32_t)pred;
+    MUSIC_STATE[MU_LEN] = nsamples;     /* armed */
+}
+
+uint32_t plat_music_stop(void)
+{
+    MUSIC_STATE[MU_LEN] = 0;
+    return MUSIC_STATE[MU_POS];
+}
+
+void plat_music_volume(int vol)
+{
+    MUSIC_STATE[MU_VOL] = (uint32_t)vol;
+}
+
+/* ---- files: everything comes from the asset pack ------------------------ */
+
+int plat_fopen(const char *name) { (void)name; return -1; }
+int32_t plat_fread(int fh, void *buf, int32_t len) { (void)fh; (void)buf; (void)len; return -1; }
+int32_t plat_fseek(int fh, int32_t pos) { (void)fh; (void)pos; return -1; }
+int32_t plat_fsize(int fh) { (void)fh; return -1; }
+void plat_fclose(int fh) { (void)fh; }

@@ -1,0 +1,375 @@
+/* jag_sys.c: Jaguar system layer - video setup, Object Processor list,
+ * interrupts (VBL + Jerry timer), 70 Hz tic counter, GPU loader.
+ * Register facts: Atari Jaguar Technical Reference; see docs/JAGUAR.md.
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+
+#include <string.h>
+#include "jag.h"
+#include "jagregs.h"
+
+volatile uint32_t jag_vblcount;
+volatile uint32_t jag_timecount;
+
+static int pal;
+
+/* ---- framebuffer and Object Processor list ----------------------------- */
+
+/* Two framebuffers: one displayed, one to draw into; flipped at VBL. */
+static uint8_t  framebuffers[2][JAG_SCREENW * JAG_SCREENH] __attribute__((aligned(16)));
+static volatile int displayed;              /* index of the shown buffer */
+static volatile int flip_pending;
+static volatile int clut_pending;
+static uint16_t clut_queue[256];
+static int bitmap_ypos;
+
+/* The OP writes into the list while displaying it, so the live list is
+ * rebuilt from a template on every VBL. Objects are phrase (8-byte)
+ * aligned; the bitmap object comes first. */
+#define OPLIST_LONGS 6          /* bitmap (2 phrases) + stop (1 phrase) */
+static uint32_t oplist[OPLIST_LONGS] __attribute__((aligned(32)));
+static uint32_t optemplate[OPLIST_LONGS];
+
+/* Bitmap object, phrase 0: type 0, YPOS (half-lines), HEIGHT, LINK, DATA.
+ * Phrase 1: XPOS, DEPTH, PITCH, DWIDTH, IWIDTH, flags. */
+static void make_bitmap(uint32_t *o, const void *data, const void *link,
+                        int xpos, int ypos, int height, int depth,
+                        int dwidth, int iwidth)
+{
+    uint32_t d = (uint32_t)data >> 3;
+    uint32_t l = (uint32_t)link >> 3;
+
+    o[0] = (d << 11) | (l >> 8);
+    o[1] = ((l & 0xff) << 24) | ((uint32_t)height << 14) | ((uint32_t)ypos << 3);
+    o[2] = (uint32_t)iwidth >> 4;
+    o[3] = ((uint32_t)(iwidth & 0xf) << 28) | ((uint32_t)dwidth << 18)
+         | (1u << 15) /* pitch 1 */ | ((uint32_t)depth << 12) | (xpos & 0xfff);
+}
+
+static void make_stop(uint32_t *o)
+{
+    o[0] = 0;
+    o[1] = 4;                   /* type 4 = stop */
+}
+
+/* ---- interrupts --------------------------------------------------------- */
+
+extern void jag_irq_entry(void);
+extern void jag_exc_2(void), jag_exc_3(void), jag_exc_4(void), jag_exc_5(void),
+            jag_exc_6(void), jag_exc_7(void), jag_exc_8(void), jag_exc_9(void),
+            jag_exc_10(void), jag_exc_11(void), jag_exc_24(void), jag_exc_0(void);
+
+static uint16_t int1_enabled;
+
+void jag_irq(void)
+{
+    uint16_t pending = INT1 & 0x1f;
+
+    /* Jerry timer 1: the 70 Hz game tic. Always check Jerry's own latch:
+     * Virtual Jaguar does not set Tom's Jerry-pending bit in INT1. */
+    if (J_INT & J_TIM1ENA)
+    {
+        jag_timecount++;
+        J_INT = J_TIM1CLR | J_TIM1ENA;          /* ack, keep enabled */
+        pending |= C_JERENA;
+    }
+
+    if (pending & C_VIDENA)
+    {
+        if (flip_pending)
+        {
+            displayed ^= 1;
+            make_bitmap(&optemplate[0], framebuffers[displayed], &oplist[4],
+                        0, bitmap_ypos, JAG_SCREENH, 3, JAG_SCREENW / 8, JAG_SCREENW / 8);
+            flip_pending = 0;
+        }
+        for (int i = 0; i < OPLIST_LONGS; i++)
+            oplist[i] = optemplate[i];
+        jag_pad_poll();
+        if (clut_pending)
+        {
+            for (int i = 0; i < 256; i++)
+                CLUT[i] = clut_queue[i];
+            clut_pending = 0;
+        }
+        jag_vblcount++;
+    }
+
+    INT1 = int1_enabled | (uint16_t)(pending << 8);    /* clear handled */
+    INT2 = 0;                                           /* resume bus */
+}
+
+/* Keep the display alive with interrupts masked (crash screen): rebuild the
+ * OP list once per field by watching the video line counter. */
+static int vi_line;
+
+void jag_video_poll_forever(void)
+{
+    for (;;)
+    {
+        while ((VC & 0x7ff) < vi_line)
+            ;
+        for (int i = 0; i < OPLIST_LONGS; i++)
+            oplist[i] = optemplate[i];
+        while ((VC & 0x7ff) >= vi_line)
+            ;
+    }
+}
+
+/* Microseconds from the VBL count and the half-line counter. jag_vblcount
+ * increments at half-line VI, so the line offset is counted from there.
+ * Resolution one half-line (~32 us). */
+uint32_t jag_prof_us(void)
+{
+    uint32_t v, vc;
+    do
+    {
+        v = jag_vblcount;
+        vc = VC & 0x7ff;
+    } while (v != jag_vblcount);
+    uint32_t lines = pal ? 625 : 525;              /* half-lines per field */
+    uint32_t field_us = pal ? 20000 : 16683;
+    uint32_t off = (vc + lines - (uint32_t)vi_line) % lines;
+    return v * field_us + off * field_us / lines;
+}
+
+void jag_wait_vbl(void)
+{
+    uint32_t v = jag_vblcount;
+    while (jag_vblcount == v)
+        ;
+}
+
+int jag_is_pal(void)
+{
+    return pal;
+}
+
+/* ---- init --------------------------------------------------------------- */
+
+static void install_vectors(void)
+{
+    /* default: everything is a crash */
+    for (int v = 2; v < 256; v++)
+        VECTOR(v) = (uint32_t)jag_exc_0;
+    VECTOR(2) = (uint32_t)jag_exc_2;
+    VECTOR(3) = (uint32_t)jag_exc_3;
+    VECTOR(4) = (uint32_t)jag_exc_4;
+    VECTOR(5) = (uint32_t)jag_exc_5;
+    VECTOR(6) = (uint32_t)jag_exc_6;
+    VECTOR(7) = (uint32_t)jag_exc_7;
+    VECTOR(8) = (uint32_t)jag_exc_8;
+    VECTOR(9) = (uint32_t)jag_exc_9;
+    VECTOR(10) = (uint32_t)jag_exc_10;
+    VECTOR(11) = (uint32_t)jag_exc_11;
+    VECTOR(24) = (uint32_t)jag_exc_24;
+    VECTOR(64) = (uint32_t)jag_irq_entry;      /* Tom interrupts ($100) */
+}
+
+static void video_init(void)
+{
+    /* Centre a 320x200 window (4 clocks per pixel) on the region's screen
+     * middle; timing registers (HP, VP, ...) were set by the boot ROM. */
+    int hmid = pal ? 843 : 823;     /* pixel clocks */
+    int vmid = pal ? 322 : 266;     /* half-lines */
+    /* JAG_HSHIFT (pixel clocks): BigPEmu shows slightly less than 320
+     * pixels; -16 (4 pixels left) centres the image so a few pixels of
+     * overscan are lost evenly on both sides (tested with make jag-align). */
+#ifndef JAG_HSHIFT
+#define JAG_HSHIFT (-16)
+#endif
+    int hdb = hmid - JAG_SCREENW * 4 / 2 + JAG_HSHIFT;
+    int vdb = vmid - JAG_SCREENH;   /* 200 lines = 400 half-lines */
+    int vde = vdb + JAG_SCREENH * 2;
+
+    memset(framebuffers, 0, sizeof(framebuffers));
+    for (int i = 0; i < 256; i++)
+        CLUT[i] = 0;
+
+    displayed = 0;
+    bitmap_ypos = vdb;
+    make_bitmap(&optemplate[0], framebuffers[0], &oplist[4],
+                0, vdb, JAG_SCREENH, 3 /* 8 bpp */, JAG_SCREENW / 8, JAG_SCREENW / 8);
+    make_stop(&optemplate[4]);
+    for (int i = 0; i < OPLIST_LONGS; i++)
+        oplist[i] = optemplate[i];
+
+    /* The horizontal counter runs 0..HP in each half of the line; bit 10
+     * marks the second half. HDE falls in the second half, so it is encoded
+     * as an offset from HP+1 with $400 set (HP as set by the boot ROM:
+     * NTSC 844, PAL 850). */
+    int hp = pal ? 850 : 844;
+    int hde = hdb + JAG_SCREENW * 4;
+    HDB1 = hdb;
+    HDB2 = hdb;
+    HDE = (uint16_t)((hde - (hp + 1)) | 0x400);
+    VDB = vdb;
+    VDE = vde;
+    /* VI must be odd: Tom compares it with the half-line counter only on
+     * odd values (found with JagMCP, which models the chip's netlist; an
+     * even VI never interrupts there, while BigPEmu/Virtual Jaguar accept
+     * it). */
+    VI = vde | 1;
+    vi_line = vde;
+    BG = 0;
+    BORD1 = 0;
+    BORD2 = 0;
+    jag_set_olp(oplist);
+    VMODE = VMODE_VIDEN | VMODE_RGB16 | VMODE_CSYNC | VMODE_BGEN | VMODE_PWIDTH(4);
+}
+
+static void timer_init(void)
+{
+    /* Jerry timer 1 at 70 Hz: clock / ((prescaler+1) * (divider+1)).
+     * NTSC 26.590906 MHz: 10 * 37987 = 379870 -> 70.0000 Hz
+     * PAL  26.593900 MHz:  8 * 47489 = 379912 -> 70.0002 Hz */
+    if (pal)
+    {
+        JPIT1 = 7;
+        JPIT2 = 47488;
+    }
+    else
+    {
+        JPIT1 = 9;
+        JPIT2 = 37986;
+    }
+    J_INT = J_TIM1CLR | J_TIM1ENA;
+}
+
+void jag_init(void)
+{
+    pal = (JOYBUTS & CONFIG_NTSC) == 0;
+
+    install_vectors();
+    video_init();
+    timer_init();
+
+    int1_enabled = C_VIDENA | C_JERENA;
+    INT1 = int1_enabled | C_VIDCLR | C_JERCLR;
+    INT2 = 0;
+    __asm__ volatile ("move.w #0x2000,%%sr" ::: "cc");   /* enable interrupts */
+}
+
+uint8_t *jag_framebuffer(void)
+{
+    return framebuffers[displayed];
+}
+
+uint8_t *jag_backbuffer(void)
+{
+    while (flip_pending)            /* the old front buffer is still shown */
+        ;
+    return framebuffers[displayed ^ 1];
+}
+
+void jag_flip(void)
+{
+    flip_pending = 1;
+}
+
+void jag_set_clut(int index, uint16_t rgb16)
+{
+    CLUT[index & 255] = rgb16;
+}
+
+void jag_queue_clut(const uint16_t *rgb16)
+{
+    for (int i = 0; i < 256; i++)
+        clut_queue[i] = rgb16[i];
+    clut_pending = 1;
+}
+
+/* ---- Blitter --------------------------------------------------------------- */
+
+void jag_blit_wait(void)
+{
+    while (!(B_CMD & 1))
+        ;
+}
+
+/* Copy a 320x200 8bpp image (both 8-byte aligned) in phrase mode. */
+void jag_blit_copy_screen(void *dst, const void *src)
+{
+    const uint32_t flags = BLIT_PITCH1 | BLIT_PIXEL8 | BLIT_WID320 | BLIT_XADDPHR;
+    const uint32_t step = (1u << 16) | ((uint32_t)(-JAG_SCREENW) & 0xffff);
+
+    jag_blit_wait();
+    A1_BASE = (uint32_t)dst;
+    A1_FLAGS = flags;
+    A1_PIXEL = 0;
+    A1_STEP = step;
+    A1_FSTEP = 0;
+    A1_FPIXEL = 0;
+    A2_BASE = (uint32_t)src;
+    A2_FLAGS = flags;
+    A2_PIXEL = 0;
+    A2_STEP = step;
+    B_COUNT = ((uint32_t)JAG_SCREENH << 16) | JAG_SCREENW;
+    B_CMD = BLIT_SRCEN | BLIT_UPDA1 | BLIT_UPDA2 | BLIT_LFU_S;
+    jag_blit_wait();
+}
+
+/* Fill a rectangle with one colour (pattern fill, phrase mode). dst must be
+ * 8-byte aligned, w a multiple of 8, lines 320 pixels apart. */
+void jag_blit_fill(void *dst, int w, int h, uint8_t color)
+{
+    const uint32_t flags = BLIT_PITCH1 | BLIT_PIXEL8 | BLIT_WID320 | BLIT_XADDPHR;
+    uint32_t c = color * 0x01010101u;
+
+    jag_blit_wait();
+    A1_BASE = (uint32_t)dst;
+    A1_FLAGS = flags;
+    A1_PIXEL = 0;
+    A1_STEP = (1u << 16) | ((uint32_t)(-w) & 0xffff);
+    A1_FSTEP = 0;
+    A1_FPIXEL = 0;
+    (&B_PATD)[0] = c;
+    (&B_PATD)[1] = c;
+    B_COUNT = ((uint32_t)h << 16) | (uint32_t)w;
+    B_CMD = BLIT_PATDSEL | BLIT_UPDA1;
+    jag_blit_wait();
+}
+
+/* ---- GPU ----------------------------------------------------------------- */
+
+jag_mailbox_t jag_mailbox __attribute__((aligned(8)));
+
+void jag_gpu_stop(void)
+{
+    G_CTRL = 0;
+}
+
+int jag_gpu_running(void)
+{
+    return G_CTRL & 1;
+}
+
+void jag_dsp_run(const void *code, const void *code_end)
+{
+    const uint32_t *src = (const uint32_t *)code;
+    const uint32_t *end = (const uint32_t *)code_end;
+    volatile uint32_t *dst = (volatile uint32_t *)DSP_RAM_BASE;
+
+    D_CTRL = 0;
+    if ((uint32_t)((const uint8_t *)code_end - (const uint8_t *)code) > DSP_RAM_SIZE - 256)
+        jag_fatal("DSP program too large");
+    while (src < end)
+        *dst++ = *src++;            /* DSP RAM needs 32-bit writes */
+    D_PC = DSP_RAM_BASE;
+    D_CTRL = 1;                     /* DSPGO */
+}
+
+void jag_gpu_run(const void *code, const void *code_end)
+{
+    const uint32_t *src = (const uint32_t *)code;
+    const uint32_t *end = (const uint32_t *)code_end;
+    volatile uint32_t *dst = (volatile uint32_t *)GPU_RAM_BASE;
+
+    jag_gpu_stop();
+    if ((uint32_t)((const uint8_t *)code_end - (const uint8_t *)code) > GPU_RAM_SIZE - 4)
+        jag_fatal("GPU program larger than 4 KB");
+    while (src < end)
+        *dst++ = *src++;            /* GPU RAM needs 32-bit writes */
+    *(volatile uint32_t *)JAG_GPU_MAILBOX_PTR = (uint32_t)&jag_mailbox;
+    G_PC = GPU_RAM_BASE;
+    G_CTRL = 1;                     /* GPUGO */
+}

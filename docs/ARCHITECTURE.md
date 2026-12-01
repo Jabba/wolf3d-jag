@@ -1,0 +1,119 @@
+# Architecture
+
+How the Jaguar port is put together. Hardware details are in
+[JAGUAR.md](JAGUAR.md), data formats in [PAKFORMAT.md](PAKFORMAT.md) and
+[SAVEDATA.md](SAVEDATA.md), and the reasons behind each part in the step
+files in [plans/](plans/README.md).
+
+## Overview
+
+```
+              PC (build time)                          Jaguar (run time)
+ game data ──> tools/mkpak  ──> asset pack ──┐
+ (*.WL1)       tools/adlib2pcm (OPL -> PCM) ─┤──> cartridge ROM (.j64, 6 MB)
+               tools/mktables (trig tables)  │      68000: game logic, 2D screens
+ src/*.c (Wolf4SDL game code) ───────────────┤      GPU:   raycast, walls, sprites
+ src/jag/ (platform layer, GPU/DSP code) ────┘      DSP:   sound mixer, music
+```
+
+The game code in `src/` is Wolf4SDL's, changed only where the port needs it.
+It talks to the machine only through `src/plat.h` (video, input, timer,
+sound, files, non-volatile memory). There are three backends:
+
+| Backend | Files | Used for |
+|---|---|---|
+| Jaguar | `src/jag/` | the cartridge |
+| SDL2 | `src/host/plat_sdl.c` | playing and debugging on Linux |
+| headless | `src/host/plat_headless.c` | automated tests (virtual clock, scripted input, screenshots) |
+
+The same game code also builds big-endian for m68k Linux and runs under
+QEMU (`make host-be-test`), so byte-order bugs show up on the PC.
+
+## Build-time asset processing
+
+Everything the Jaguar would be slow at, or could not hold in 2 MB of RAM, is
+done on the PC:
+
+- `tools/mkpak/mkpak.py` converts the data files into one **asset pack**
+  in the Jaguar's byte order: maps, graphics and the VSWAP pages,
+  decompressed and aligned so the game uses them **in place from ROM**
+  (`src/pak.c`, `src/id_ca.c`, `src/id_pm.c`). Wall textures are copied to
+  RAM at start-up because the renderer reads them for every column.
+- `tools/adlib2pcm` plays the AdLib sound effects and music through the
+  GPL DOSBox OPL emulator, exactly as Wolf4SDL drives the chip. Effects
+  are stored as 16-bit PCM at 7042 Hz, music as 4-bit IMA ADPCM with
+  keyframes for resuming.
+- `tools/mktables.c` generates the trigonometry and projection tables
+  (`build/gen/wl_tables.c`), so the 68000 needs no floating point.
+- `tools/checkdata.py` (`make rom`) finds the user's files and checks their
+  version.
+
+## Run time: who does what
+
+**68000 (13.3 MHz)** runs the game: Wolf4SDL's logic at 70 Hz tics, the
+2D screens and menus, input and the save data. For the 3D view it builds
+the wall and sprite tables for the GPU, then runs the next tic's game logic
+while the GPU draws.
+
+**GPU (Tom, 26.6 MHz, 4 KB local RAM)** runs `src/jag/gpu_walls.s`, which
+waits for commands in a mailbox in DRAM (`jag_mailbox`, address at
+`$F03FFC`):
+
+| cmd | job | C reference |
+|---|---|---|
+| 3 | raycast: one ray per column, doors and pushwalls included | `src/host/plat_raycast.c` |
+| 1 | textured wall columns | `src/host/plat_walls.c` |
+| 4 | scaled sprites and the weapon, clipped against the walls | `src/host/plat_walls.c` |
+
+The C references are what the host builds use; the GPU output must match
+them pixel for pixel (`make jag-raycheck`, `make jag-demotest`). The
+raycast also sets the visibility flags the enemy AI reads, which is why it
+must match exactly.
+
+**DSP (Jerry, 26.6 MHz)** runs `src/jag/dsp_sound.s`: an I2S interrupt at
+20774 Hz mixes five channels (four digitized sounds, one AdLib effect) and
+the ADPCM music, with linear interpolation from 7042 Hz and per-channel
+left/right volume. The 68000 controls it through tables in DSP RAM
+(`$F1BF00` channels, `$F1BF80` music).
+
+**Object Processor** shows one 320x200 8-bit bitmap with a 256-colour
+palette (CLUT); the game draws into a second buffer and swaps (double
+buffering). The VBL interrupt rewrites the object list every field.
+
+**Jerry timer 1** gives the 70 Hz tic clock (NTSC and PAL values).
+
+## Memory map
+
+```
+ROM  $800000  cartridge header ($800400 bus config, $800404 entry point)
+     $802000  68000 code and constants (GPU/DSP programs included)
+     ...      asset pack (most of the ROM), .data image
+RAM  $000000  68000 vectors
+     $004000  .data, .bss, then the heap: framebuffers, wall textures,
+              level data, game state
+     $1F0000  stack (64 KB, grows down from $200000)
+GPU  $F03000  gpu_walls.s (4 KB, nearly full); $F03FFC mailbox pointer
+DSP  $F1B000  dsp_sound.s; $F1BF00 channel table, $F1BF80 music state
+```
+
+## Correctness checks
+
+Wolfenstein's built-in demos replay recorded input, so any difference in
+game logic makes them drift. `src/wl_tichash.c` hashes the game state
+every tic (and the screen every frame) and the tests compare these hashes
+with the PC reference in `tests/`:
+
+- `make test`: all host checks (x86, big-endian m68k under QEMU, the asset
+  pack only, the raycaster, the save-data format, the console menus).
+- `make jag-demotest`: the same demo check on the Jaguar itself (in JagMCP
+  it takes about half an hour of console time).
+
+See [test-checklist.md](test-checklist.md) for the manual checks.
+
+## Save data
+
+The console menus (`CONSOLE_UI`, `src/wl_menu_console.c`) replace the PC's
+configuration files and save games with 128 bytes in the cartridge EEPROM
+(`src/savedata.c`, driver `src/jag/jag_eeprom.c`): settings, seven high
+scores and a level-start checkpoint, with a checksum. Only changed words
+are written.

@@ -1,0 +1,21 @@
+# Build output
+build/
+
+# User-supplied game data — never commit (any case)
+data/
+*.[wW][lL]1
+*.[wW][lL]6
+*.[sS][oO][dD]
+*.[sS][dD][mM]
+
+# ROM images built from game data
+*.rom
+*.j64
+*.jag
+*.abs
+*.cof
+
+# Editor / OS cruft
+*~
+.*.swp
+.DS_Store

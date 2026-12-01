@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>wolf3d-jag engine guide</title>
+<meta name="description" content="How the Wolfenstein 3D engine works, and what was changed to run it on the Atari Jaguar.">
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<style>
+:root {
+  --bg: #fbfaf7; --fg: #1d1c1a; --muted: #5d5a54; --line: #dedad2;
+  --card: #ffffff; --accent: #a8321e; --accent2: #1f5f8b; --code: #f1eee7;
+  --c68k: #e8d9b5; --cgpu: #c9dcc0; --cdsp: #c8d6e8; --cpc: #e2d0e3;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #161513; --fg: #ece9e2; --muted: #a39e94; --line: #33302b;
+    --card: #1e1d1a; --accent: #e2735b; --accent2: #6fb0dc; --code: #26241f;
+    --c68k: #4d4329; --cgpu: #2f4529; --cdsp: #2b3a4f; --cpc: #46324a;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #161513; --fg: #ece9e2; --muted: #a39e94; --line: #33302b;
+  --card: #1e1d1a; --accent: #e2735b; --accent2: #6fb0dc; --code: #26241f;
+  --c68k: #4d4329; --cgpu: #2f4529; --cdsp: #2b3a4f; --cpc: #46324a;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--fg);
+  font: 17px/1.6 Georgia, "Iowan Old Style", "Times New Roman", serif;
+}
+main { max-width: 860px; margin: 0 auto; padding: 32px 16px 80px; }
+h1, h2, h3, nav, .tag, table, figure figcaption, .lede-meta {
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+h1 { font-size: 2.1rem; line-height: 1.15; margin: 0 0 8px; letter-spacing: -0.01em; }
+h2 { font-size: 1.45rem; margin: 56px 0 8px; padding-top: 12px; border-top: 2px solid var(--fg); }
+h3 { font-size: 1.1rem; margin: 32px 0 4px; }
+p, li { max-width: 68ch; }
+a { color: var(--accent2); }
+code { font: 0.86em ui-monospace, "SF Mono", Menlo, Consolas, monospace; background: var(--code); padding: 1px 4px; border-radius: 3px; }
+.lede { font-size: 1.15rem; color: var(--muted); margin: 0 0 4px; }
+.lede-meta { font-size: 0.85rem; color: var(--muted); }
+nav { margin: 28px 0 8px; padding: 14px 16px; background: var(--card); border: 1px solid var(--line); border-radius: 6px; font-size: 0.92rem; }
+nav ol { margin: 4px 0 0; padding-left: 20px; columns: 2; column-gap: 32px; }
+@media (max-width: 600px) { nav ol { columns: 1; } }
+.part { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.12em; color: var(--accent); font-weight: 700; margin-top: 64px; font-family: system-ui, sans-serif; }
+.part + h2 { margin-top: 4px; }
+.tablewrap { overflow-x: auto; margin: 16px 0; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; }
+th, td { text-align: left; vertical-align: top; padding: 7px 10px; border-bottom: 1px solid var(--line); }
+th { border-bottom: 2px solid var(--fg); font-weight: 600; }
+.note { border-left: 3px solid var(--accent); padding: 4px 0 4px 14px; margin: 18px 0; color: var(--muted); }
+figure { margin: 24px 0; }
+figure svg { width: 100%; height: auto; display: block; }
+figcaption { font-size: 0.82rem; color: var(--muted); margin-top: 6px; }
+.chips { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin: 18px 0; }
+.chip { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; background: var(--card); font-size: 0.9rem; }
+.chip b { display: block; font-family: system-ui, sans-serif; margin-bottom: 2px; }
+.chip.m68k { background: var(--c68k); } .chip.gpu { background: var(--cgpu); }
+.chip.dsp { background: var(--cdsp); } .chip.pc { background: var(--cpc); }
+footer { margin-top: 64px; font-size: 0.85rem; color: var(--muted); border-top: 1px solid var(--line); padding-top: 12px; }
+svg text { font-family: system-ui, sans-serif; fill: var(--fg); }
+svg .box { fill: var(--card); stroke: var(--fg); stroke-width: 1.2; }
+svg .wall { fill: var(--c68k); stroke: var(--fg); stroke-width: 0.6; }
+svg .ray { stroke: var(--accent); stroke-width: 1.2; fill: none; }
+svg .grid { stroke: var(--line); stroke-width: 1; }
+svg .arrow { stroke: var(--fg); stroke-width: 1.2; fill: none; marker-end: url(#ah); }
+svg .m68k { fill: var(--c68k); } svg .gpu { fill: var(--cgpu); }
+svg .dsp { fill: var(--cdsp); } svg .pc { fill: var(--cpc); }
+svg .small { font-size: 11px; fill: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+
+<h1>How the engine works, and how it runs on a Jaguar</h1>
+<p class="lede">A guide to the Wolfenstein&nbsp;3D engine as it exists in Wolf4SDL, and to every change that was needed to run it on the Atari Jaguar.</p>
+<p class="lede-meta">wolf3d-jag &middot; GPL-2.0-or-later &middot; based on Wolf4SDL 20251124</p>
+
+<nav aria-label="Contents">
+<b>Contents</b>
+<ol>
+  <li><a href="#overview">The short version</a></li>
+  <li><a href="#data">Game data files</a></li>
+  <li><a href="#loop">The main loop and the 70&nbsp;Hz tic</a></li>
+  <li><a href="#world">The world: tiles, doors, actors</a></li>
+  <li><a href="#render">The raycasting renderer</a></li>
+  <li><a href="#sprites">Sprites and visibility</a></li>
+  <li><a href="#sound">Sound and music</a></li>
+  <li><a href="#ui">Screens, menus, demos</a></li>
+  <li><a href="#jaguar">The Jaguar in one page</a></li>
+  <li><a href="#plat">A platform layer</a></li>
+  <li><a href="#endian">Byte order</a></li>
+  <li><a href="#memory">Fitting into 2&nbsp;MB</a></li>
+  <li><a href="#gpu">Rendering on the GPU</a></li>
+  <li><a href="#dsp">Sound on the DSP</a></li>
+  <li><a href="#console">Console menus and saving</a></li>
+  <li><a href="#verify">Proving nothing changed</a></li>
+  <li><a href="#modding">What this means for mods</a></li>
+</ol>
+</nav>
+
+<h2 id="overview">The short version</h2>
+<p>Wolfenstein&nbsp;3D (id Software, 1992) draws a 3D view from a flat 64&times;64 grid of square tiles. For every screen column it casts one ray through the grid until it hits a wall, then draws a vertical strip of wall texture whose height depends on the distance. Enemies and objects are flat pictures scaled by distance. The game logic runs at a fixed 70 steps per second.</p>
+<p>The port keeps all of that logic exactly as Wolf4SDL has it. What changed is <em>where</em> the work happens: the Jaguar's 68000 runs the game, its GPU draws the 3D view, its DSP mixes the sound, and everything the console would be slow at is done on the PC when the cartridge is built.</p>
+
+<div class="chips">
+  <div class="chip pc"><b>PC, at build time</b>Unpacks the data, renders the AdLib sound to samples, makes the maths tables.</div>
+  <div class="chip m68k"><b>68000 &middot; 13.3&nbsp;MHz</b>Game logic, menus, 2D screens, input, saving.</div>
+  <div class="chip gpu"><b>GPU &middot; 26.6&nbsp;MHz</b>Raycasting, wall columns, sprites and weapon.</div>
+  <div class="chip dsp"><b>DSP &middot; 26.6&nbsp;MHz</b>Mixes five sound channels and the music at 20.8&nbsp;kHz.</div>
+</div>
+
+<p class="part">Part one &middot; the original engine</p>
+<h2 id="data">Game data files</h2>
+<p>A game version is eight files sharing one extension: <code>.WL1</code> for the shareware episode, <code>.WL6</code> for the full game, <code>.SOD</code> for Spear of Destiny. Each kind of content comes as a pair: a small header with offsets and a large file with the data.</p>
+<div class="tablewrap"><table>
+<tr><th>Files</th><th>Contents</th><th>Format</th></tr>
+<tr><td><code>MAPHEAD</code> + <code>GAMEMAPS</code></td><td>The levels</td><td>Each level is 64&times;64 tiles in several planes (walls and floor codes; objects and actors). Each plane is compressed twice: id's RLEW run-length coding, then Carmack's back-reference compression.</td></tr>
+<tr><td><code>VGAHEAD</code> + <code>VGADICT</code> + <code>VGAGRAPH</code></td><td>2D graphics: title screens, fonts, status bar pieces, menu pictures</td><td>Huffman-compressed chunks; <code>VGADICT</code> is the Huffman tree, <code>VGAHEAD</code> the offsets.</td></tr>
+<tr><td><code>VSWAP</code></td><td>Everything used during play: wall textures, sprites, digitized sounds</td><td>4 KB "pages". Walls are 64&times;64 bytes stored column by column. Sprites are stored as columns of vertical runs (posts), skipping transparent pixels. Digitized sounds are 8-bit unsigned samples at 7042&nbsp;Hz.</td></tr>
+<tr><td><code>AUDIOHED</code> + <code>AUDIOT</code></td><td>Sound effects and music</td><td>Each effect exists as a PC-speaker version and an AdLib (OPL2 FM synthesizer) version. Music is a stream of OPL register writes timed at 700&nbsp;Hz.</td></tr>
+</table></div>
+<p>All pixels are bytes indexing one 256-colour palette. The screen is 320&times;200 in VGA mode 13h; the 3D view is a window above the status bar whose size the player can change.</p>
+
+<h2 id="loop">The main loop and the 70&nbsp;Hz tic</h2>
+<p>Time in the game is counted in <b>tics</b> of 1/70 second (<code>TimeCount</code>). Each frame, <code>PlayLoop</code> (<code>wl_play.c</code>) works out how many tics have passed since the last frame, then:</p>
+<ol>
+  <li>reads the controls (<code>PollControls</code>), turning them into movement and button flags;</li>
+  <li>moves the player and every active actor forward by that many tics (<code>DoActor</code>, <code>wl_state.c</code>);</li>
+  <li>updates doors, pushwalls, the palette flashes and the status bar;</li>
+  <li>draws the 3D view (<code>ThreeDRefresh</code>, <code>wl_draw.c</code>) and shows it.</li>
+</ol>
+<p>Because movement is scaled by elapsed tics, a slow machine shows fewer frames but the game runs at the same speed. All positions use <b>16.16 fixed point</b>: one tile is <code>0x10000</code> units (<code>TILEGLOBAL</code>), so the engine needs no floating point at all.</p>
+<p>A single seeded random-number table drives all chance (enemy reactions, damage, hits). Together with the fixed tic rate, this makes the game <b>deterministic</b>: the same input gives exactly the same game. That is what makes the recorded demos possible, and the port relies on it heavily.</p>
+
+<h2 id="world">The world: tiles, doors, actors</h2>
+<p>When a level loads, the map planes become arrays:</p>
+<ul>
+  <li><code>tilemap[64][64]</code>: a wall texture number, a door, or empty;</li>
+  <li><code>actorat[64][64]</code>: what blocks each tile (a wall, a solid object or an actor), used for collision;</li>
+  <li>floor codes for the <b>areas</b>: rooms joined by doors. Noise (gunfire) only alerts enemies in areas connected by an open door.</li>
+</ul>
+<p><b>Doors</b> slide sideways inside their tile; their state and open amount are kept per door (up to 64). <b>Pushwalls</b> are secret walls that slide two tiles when pushed. <b>Static objects</b> (lamps, treasure, food, up to 400) are fixed sprites.</p>
+<p><b>Actors</b> (guards, dogs, bosses, projectiles, up to 150) are state machines. Each state names a sprite, a duration in tics, a <em>think</em> function run every tic and an <em>action</em> function run once, and the next state. A guard on patrol, for example, walks tile to tile following arrow markers in the map; when it sees or hears the player it switches to its chase states, which pick a direction towards the player and decide each tic whether to shoot. Line of sight for the AI comes partly from the renderer, see <a href="#sprites">below</a>.</p>
+
+<h2 id="render">The raycasting renderer</h2>
+<p>The 3D view is drawn one screen column at a time. For each column, a ray leaves the player's position at the column's angle and steps through the grid one tile boundary at a time (a DDA walk), alternately crossing vertical and horizontal grid lines, until it reaches a wall or a door.</p>
+
+<figure>
+<svg viewBox="0 0 640 260" role="img" aria-label="A ray stepping through a tile grid until it hits a wall, and the resulting wall column on screen">
+  <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>
+  <g transform="translate(20,20)">
+    <g class="grid">
+      <path d="M0,0 h300 M0,40 h300 M0,80 h300 M0,120 h300 M0,160 h300 M0,200 h300 M0,0 v200 M40,0 v200 M80,0 v200 M120,0 v200 M160,0 v200 M200,0 v200 M240,0 v200 M280,0 v200"/>
+    </g>
+    <rect class="wall" x="240" y="40" width="40" height="40"/><rect class="wall" x="240" y="80" width="40" height="40"/>
+    <rect class="wall" x="120" y="0" width="40" height="40"/><rect class="wall" x="160" y="0" width="40" height="40"/>
+    <circle cx="60" cy="170" r="6" fill="var(--accent2)"/>
+    <text x="40" y="196" class="small">player</text>
+    <path class="ray" d="M60,170 L240,92"/>
+    <circle cx="120" cy="144" r="3" fill="var(--accent)"/><circle cx="160" cy="126.7" r="3" fill="var(--accent)"/>
+    <circle cx="200" cy="109.3" r="3" fill="var(--accent)"/><circle cx="240" cy="92" r="4" fill="var(--accent)"/>
+    <circle cx="81" cy="160" r="3" fill="var(--accent)"/><circle cx="173" cy="120" r="3" fill="var(--accent)"/>
+    <text x="0" y="228" class="small">the ray checks each grid line it crosses; it stops at the first wall tile</text>
+  </g>
+  <g transform="translate(380,20)">
+    <rect class="box" x="0" y="0" width="240" height="200"/>
+    <rect x="0" y="0" width="240" height="100" fill="var(--code)"/>
+    <rect x="1" y="100" width="238" height="99" fill="var(--line)"/>
+    <rect class="wall" x="150" y="55" width="8" height="90"/>
+    <rect class="wall" x="60" y="80" width="8" height="40"/>
+    <text x="160" y="48" class="small">near: tall column</text>
+    <text x="16" y="74" class="small">far: short column</text>
+    <text x="0" y="228" class="small">height = constant / perpendicular distance</text>
+  </g>
+</svg>
+<figcaption>Left: one ray walking the grid (seen from above). Right: the column it produces. Ceiling and floor are flat colours.</figcaption>
+</figure>
+
+<p>Where the ray hits gives three things:</p>
+<ul>
+  <li><b>Which texture</b>: the wall tile's number, with a darker variant for walls facing east/west, which gives the simple lighting.</li>
+  <li><b>Which texture column</b>: the exact hit position along the wall, 0 to 63.</li>
+  <li><b>How tall</b>: the distance projected onto the view direction (not the straight-line distance, which would bend walls into a fisheye curve), divided into a constant. The heights go into <code>wallheight[]</code>, one per column.</li>
+</ul>
+<p>The column is then drawn by <code>ScalePost</code>: the 64 texels of that texture column are stretched to the computed height. The ceiling and floor are plain colour fills. Doors are handled by the ray passing half a tile into the door tile and checking how far the door has slid open.</p>
+
+<h2 id="sprites">Sprites and visibility</h2>
+<p>While the rays walk the grid, each tile they pass through is marked in <code>spotvis[64][64]</code>. After the walls, <code>DrawScaleds</code> collects every static object and actor standing in a marked tile, works out its screen position and size from its distance, sorts them back to front and draws them with <code>ScaleShape</code>. Each sprite column is only drawn where the sprite is closer than the wall in that column (<code>wallheight[]</code> again), which hides sprites behind walls. Last comes the player's weapon, drawn over the view.</p>
+<div class="note"><b>The renderer affects the game.</b> When an actor is in a marked tile, the renderer sets its <code>FL_VISABLE</code> flag, and the enemy AI reads that flag when deciding whether it can see the player. A renderer that marks even one tile differently changes how enemies behave, and the demos go out of sync. Any replacement renderer must reproduce the visibility marks exactly.</div>
+
+<h2 id="sound">Sound and music</h2>
+<p>The sound manager (<code>id_sd.c</code>) plays three kinds of sound: digitized samples from <code>VSWAP</code> (shots, screams, the dog bark), AdLib effects, and music. An AdLib effect is a list of instrument settings plus one note per tic at 140&nbsp;Hz; the music is a stream of OPL2 register writes with delays, played at 700&nbsp;Hz. On a PC these drive the AdLib chip directly; Wolf4SDL drives an OPL software emulator instead. Each sound has a priority, so a quiet sound cannot cut off a more important one.</p>
+
+<h2 id="ui">Screens, menus, demos</h2>
+<p>Everything outside the 3D view (title screens, the status bar, menus, intermission tallies, the high-score table) is drawn from the <code>VGAGRAPH</code> pictures and fonts (<code>id_vh.c</code>, <code>wl_menu.c</code>, <code>wl_inter.c</code>). Fades are done by changing the palette, and the death "fizzle" fills the screen pixel by pixel in a pseudo-random order.</p>
+<p>The game includes recorded <b>demos</b>: a level number and a list of per-tic inputs. When the title sequence is left alone, it plays them. Because the game is deterministic, a demo plays out exactly as recorded; if anything in the logic differs even slightly, the player walks into walls or dies. This turned out to be the best test the port could have.</p>
+
+<p class="part">Part two &middot; the Jaguar port</p>
+<h2 id="jaguar">The Jaguar in one page</h2>
+<div class="tablewrap"><table>
+<tr><th>Part</th><th>What it is</th><th>What it means for this game</th></tr>
+<tr><td>Motorola 68000, 13.3&nbsp;MHz</td><td>The general-purpose CPU. Big-endian, no cache, faults on word reads at odd addresses.</td><td>About as fast as a 386SX; running the PC renderer on it gave 1.3&ndash;1.5 frames per second.</td></tr>
+<tr><td>Tom: GPU, Blitter, Object Processor</td><td>A 32-bit RISC processor at 26.6&nbsp;MHz with 4 KB of fast local RAM, a block-copy unit, and a display unit that builds the picture from a list of bitmaps every frame.</td><td>The GPU can do the whole 3D view, but its program must fit in 4 KB.</td></tr>
+<tr><td>Jerry: DSP</td><td>A second RISC processor at 26.6&nbsp;MHz with 8 KB RAM, wired to stereo 16-bit DACs.</td><td>Has no sound chip to drive, so it mixes samples itself.</td></tr>
+<tr><td>Memory</td><td>2 MB shared RAM; cartridge ROM up to 6 MB, readable directly by all processors.</td><td>Too little RAM to unpack the game data the PC way, but the ROM can be read like memory.</td></tr>
+<tr><td>Saving</td><td>A 128-byte serial EEPROM on the cartridge.</td><td>No save files; one save slot is far too big.</td></tr>
+<tr><td>Input</td><td>A pad with a D-pad, A/B/C, Pause, Option and a 12-key keypad.</td><td>No keyboard or mouse.</td></tr>
+</table></div>
+
+<h2 id="plat">A platform layer</h2>
+<p>Wolf4SDL calls SDL (a PC library) directly from many files. The first job was to put all of that behind one small interface, <code>src/plat.h</code>: set a palette, show a frame, read the input, read the tic clock, play a sound, open a file, read and write save data. The game code now talks to the machine only through those functions. There are three implementations:</p>
+<ul>
+  <li><b>SDL2</b> (<code>src/host/plat_sdl.c</code>): plays on a Linux PC, used for development;</li>
+  <li><b>headless</b> (<code>src/host/plat_headless.c</code>): a virtual clock, scripted input and screenshots, for automated tests;</li>
+  <li><b>Jaguar</b> (<code>src/jag/</code>): the cartridge.</li>
+</ul>
+<p>Wolf4SDL is C++-flavoured; the port converts it to plain C99 so it builds with the same compiler for the PC and for the 68000.</p>
+
+<h2 id="endian">Byte order</h2>
+<p>The PC stores numbers little-endian, the 68000 big-endian, and Wolf4SDL reads its data files straight into structures. Every load now goes through byte-swapping helpers (<code>src/endian.h</code>). To find mistakes without a Jaguar, the same code is built for the 68000 and run under the QEMU emulator on the PC; its demos must give the same results as the PC build (<code>make host-be-test</code>).</p>
+
+<h2 id="memory">Fitting into 2&nbsp;MB</h2>
+<p>On a PC the game decompresses its data into RAM. On the Jaguar that does not fit, so the decompression happens once, on the PC, at build time:</p>
+
+<figure>
+<svg viewBox="0 0 640 200" role="img" aria-label="Build pipeline: game files go through mkpak and adlib2pcm into the cartridge, where the game uses them in place">
+  <g font-size="12">
+    <rect class="box pc" x="10" y="20" width="130" height="50" rx="4"/><text x="22" y="42">your game files</text><text x="22" y="58" class="small">*.WL1, compressed</text>
+    <rect class="box pc" x="200" y="10" width="170" height="40" rx="4"/><text x="212" y="34">mkpak: unpack, swap</text>
+    <rect class="box pc" x="200" y="60" width="170" height="40" rx="4"/><text x="212" y="84">adlib2pcm: OPL &rarr; samples</text>
+    <rect class="box pc" x="200" y="110" width="170" height="40" rx="4"/><text x="212" y="134">mktables: maths tables</text>
+    <rect class="box m68k" x="440" y="40" width="190" height="90" rx="4"/><text x="452" y="64">cartridge ROM (6 MB)</text><text x="452" y="84" class="small">asset pack, ready to use</text><text x="452" y="100" class="small">game code, GPU/DSP code</text>
+    <path class="arrow" d="M140,45 L198,30"/><path class="arrow" d="M140,45 L198,80"/>
+    <path class="arrow" d="M370,30 L438,70"/><path class="arrow" d="M370,80 L438,85"/><path class="arrow" d="M370,130 L438,100"/>
+    <text x="10" y="185" class="small">On the PC: done once by make rom.</text><text x="440" y="185" class="small">On the Jaguar: read in place, no unpacking.</text>
+  </g>
+</svg>
+<figcaption>The asset pack (<code>docs/PAKFORMAT.md</code>) holds the data already decompressed, in the Jaguar's byte order and aligned.</figcaption>
+</figure>
+
+<p>The game then uses maps, graphics, sprites and sounds <b>directly from ROM</b>, without copying them. Only what changes or is read very often goes into RAM: the level's tile arrays, the wall textures (read for every column of every frame), two screen buffers and the game state. Every shareware level loads with about 1.58&nbsp;MB of RAM still free. The trigonometry and projection tables are computed on the PC too (<code>tools/mktables.c</code>), so the 68000 never needs floating point.</p>
+
+<h2 id="gpu">Rendering on the GPU</h2>
+<p>Measured on the 68000, the walls took about three quarters of each frame. The 3D view moved to the GPU in three commands, kept in <code>src/jag/gpu_walls.s</code> and run from its 4 KB local RAM:</p>
+<div class="tablewrap"><table>
+<tr><th>Command</th><th>Job</th><th>C reference it must match</th></tr>
+<tr><td>Raycast</td><td>One ray per column through the grid, doors and pushwalls included; fills <code>wallheight[]</code>, the texture choices and the <code>spotvis</code> marks.</td><td><code>src/host/plat_raycast.c</code></td></tr>
+<tr><td>Walls</td><td>Draws the textured wall columns.</td><td><code>src/host/plat_walls.c</code></td></tr>
+<tr><td>Sprites</td><td>Draws the scaled sprites and the weapon, clipped against the walls.</td><td><code>src/host/plat_walls.c</code></td></tr>
+</table></div>
+<p>The 68000 builds the list of sprites to draw, hands it to the GPU through a mailbox in RAM, and then runs the <em>next</em> tic's game logic while the GPU is still drawing, so the two processors work in parallel. The Blitter clears the ceiling and floor and copies the finished frame; the Object Processor shows a 320&times;200 8-bit bitmap with the game's palette, swapping between two buffers.</p>
+<p>Result: from about 1.4 to about 30 frames per second at full view size. The GPU program fills 4056 of its 4092 usable bytes.</p>
+<div class="note">Each GPU command has a C twin that the PC builds use, and the GPU output must equal it pixel for pixel. Because the raycast also sets the visibility marks the AI reads, a GPU rounding difference would show up as a demo going out of sync (<code>make jag-raycheck</code>, <code>make jag-demotest</code>).</div>
+
+<h2 id="dsp">Sound on the DSP</h2>
+<p>The Jaguar has no FM synthesizer, and emulating an OPL2 chip live would cost too much. So the AdLib sound is rendered <b>on the PC at build time</b> with the GPL DOSBox OPL emulator (<code>tools/adlib2pcm</code>), playing the data exactly as Wolf4SDL does:</p>
+<ul>
+  <li>AdLib effects become 16-bit samples at 7042&nbsp;Hz;</li>
+  <li>music becomes 4-bit IMA ADPCM (a quarter of the size), with key frames so a song can resume where it left off.</li>
+</ul>
+<p>On the console, <code>src/jag/dsp_sound.s</code> runs on the DSP from an interrupt 20774 times a second. It mixes four digitized channels, one AdLib-effect channel and the decoded music, smooths the 7&nbsp;kHz sources up to the output rate by linear interpolation, applies left/right volume for stereo position, and writes the DACs. The 68000 only fills in a small channel table; Wolf4SDL's sound priorities are unchanged. PC-speaker sounds are not played.</p>
+
+<h2 id="console">Console menus and saving</h2>
+<p>The PC menus assume a keyboard, a mouse, a sound card and a hard disk. A console variant (<code>CONSOLE_UI</code>, <code>src/wl_menu_console.c</code>) replaces those parts:</p>
+<ul>
+  <li>pad layouts, Always Run, a crosshair and volume sliders instead of key, mouse and sound-card setup;</li>
+  <li>no Save Game or Quit; instead the 128-byte EEPROM keeps the settings, seven high scores and a <b>checkpoint</b>: the score, lives, health, ammo and weapons at the start of the current level. <b>Continue</b> restarts that level (<code>docs/SAVEDATA.md</code>). Only changed words are written, to spare the EEPROM;</li>
+  <li>high-score names of up to 8 characters entered with the pad.</li>
+</ul>
+<p>Pad buttons are turned into the key events the game already understands, so the game's input code is barely touched.</p>
+
+<h2 id="verify">Proving nothing changed</h2>
+<p>The built-in demos are the main test. <code>src/wl_tichash.c</code> computes a checksum of the game state after every tic, and of the screen after every frame, and the tests compare them with reference values from the unchanged PC build:</p>
+<ul>
+  <li><code>make test</code>: on the PC, little-endian, big-endian under QEMU, from the asset pack, plus the raycaster, the save format and the console menus;</li>
+  <li><code>make jag-demotest</code>: the same demos on the Jaguar itself, in an emulator that models the chips at the gate level. All demos match.</li>
+</ul>
+<p>The game logic is therefore not "similar" to the PC version; it is the same, tic for tic.</p>
+
+<h2 id="modding">What this means for mods</h2>
+<p>Since the engine reads all content from the asset pack, a mod is mostly new data: maps in <code>GAMEMAPS</code>, textures and sprites in <code>VSWAP</code>, pictures in <code>VGAGRAPH</code>, sounds in <code>AUDIOT</code>. <code>make rom</code> builds changed data (it warns that the version is unknown) as long as it keeps the shareware layout and the result fits in 6&nbsp;MB. A mod made entirely of new content contains nothing from id, so its cartridge image could be shared freely.</p>
+<p>Further reading in this folder: <a href="ARCHITECTURE.md">ARCHITECTURE.md</a> (the port in brief), <a href="JAGUAR.md">JAGUAR.md</a> (hardware facts), <a href="PAKFORMAT.md">PAKFORMAT.md</a>, <a href="SAVEDATA.md">SAVEDATA.md</a>, <a href="BUILDING.md">BUILDING.md</a>, and the step-by-step plan in <a href="plans/README.md">plans/</a>.</p>
+
+<footer>wolf3d-jag &middot; GPL-2.0-or-later. Wolfenstein 3D is by id Software. This project is not affiliated with id Software, ZeniMax, Bethesda or Atari, and contains no game data.</footer>
+</main>
+</body>
+</html>
