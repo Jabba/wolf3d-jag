@@ -98,6 +98,7 @@ svg .small { font-size: 11px; fill: var(--muted); }
   <li><a href="#dsp">Sound on the DSP</a></li>
   <li><a href="#console">Console menus and saving</a></li>
   <li><a href="#verify">Proving nothing changed</a></li>
+  <li><a href="#floors">Textured floors and ceilings</a></li>
   <li><a href="#modding">What this means for mods</a></li>
 </ol>
 </nav>
@@ -281,9 +282,19 @@ svg .small { font-size: 11px; fill: var(--muted); }
 </ul>
 <p>The game logic is therefore not "similar" to the PC version; it is the same, tic for tic.</p>
 
+<h2 id="floors">Textured floors and ceilings</h2>
+<p>The first engine feature for mods, a build option (<code>make rom FLOORS=1</code>): one floor and one ceiling texture per level, chosen in a small table. It reuses Wolf4SDL's own routine (by DarkOne), which walks the map in texture space along each screen row below and above the walls.</p>
+<ul>
+  <li><b>Data:</b> the routine reads the texture of each tile from the map's third plane, which the levels leave empty. The build fills it from the table while packing; textures from other data (a mod's own art) can be copied into empty wall slots.</li>
+  <li><b>Order:</b> the floor is drawn between the raycast and the walls. The walls then cover exactly the pixels the routine would skip, so the GPU needs no per-pixel wall test; all demo frames stay identical to the original.</li>
+  <li><b>GPU:</b> its 4 KB were full, so the floor program is an overlay that the 68000 copies over the raycast code after each raycast, and back before the next. A fast loop for one texture pair per level needs about 19 instructions per pixel. The per-row divisions come from a table made by the 68000, because back-to-back GPU divisions gave slightly different results.</li>
+  <li><b>Checks:</b> a test build compares every frame's GPU floor with the C version, pixel for pixel.</li>
+</ul>
+<p>Floors cost about 5&nbsp;ms per frame in the emulator, mainly the two texture reads per pixel. Details in <a href="FLOORS.md">FLOORS.md</a>.</p>
+
 <h2 id="modding">What this means for mods</h2>
 <p>Since the engine reads all content from the asset pack, a mod is mostly new data: maps in <code>GAMEMAPS</code>, textures and sprites in <code>VSWAP</code>, pictures in <code>VGAGRAPH</code>, sounds in <code>AUDIOT</code>. <code>make rom</code> builds changed data (it warns that the version is unknown) as long as it keeps the shareware layout and the result fits in 6&nbsp;MB. A mod made entirely of new content contains nothing from id, so its cartridge image could be shared freely.</p>
-<p>Further reading in this folder: <a href="ARCHITECTURE.md">ARCHITECTURE.md</a> (the port in brief), <a href="JAGUAR.md">JAGUAR.md</a> (hardware facts), <a href="PAKFORMAT.md">PAKFORMAT.md</a>, <a href="SAVEDATA.md">SAVEDATA.md</a>, <a href="BUILDING.md">BUILDING.md</a>, and the step-by-step plan in <a href="plans/README.md">plans/</a>.</p>
+<p>Further reading in this folder: <a href="ARCHITECTURE.md">ARCHITECTURE.md</a> (the port in brief), <a href="JAGUAR.md">JAGUAR.md</a> (hardware facts), <a href="PAKFORMAT.md">PAKFORMAT.md</a>, <a href="SAVEDATA.md">SAVEDATA.md</a>, <a href="BUILDING.md">BUILDING.md</a>, <a href="FLOORS.md">FLOORS.md</a>, and the step-by-step plan in <a href="plans/README.md">plans/</a>.</p>
 
 <footer>wolf3d-jag &middot; GPL-2.0-or-later. Wolfenstein 3D is by id Software. This project is not affiliated with id Software, ZeniMax, Bethesda or Atari, and contains no game data.</footer>
 </main>

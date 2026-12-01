@@ -88,6 +88,7 @@ hardware is still to do, as are PAL timing and the full versions. See
 - [docs/JAGUAR.md](docs/JAGUAR.md): hardware facts the port relies on
 - [docs/PAKFORMAT.md](docs/PAKFORMAT.md), [docs/SAVEDATA.md](docs/SAVEDATA.md): data formats
 - [docs/UPSTREAM.md](docs/UPSTREAM.md): the Wolf4SDL version the port is based on
+- [docs/FLOORS.md](docs/FLOORS.md): textured floors and ceilings (`make rom FLOORS=1`)
 
 ## License and credits
 

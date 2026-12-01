@@ -64,6 +64,7 @@ waits for commands in a mailbox in DRAM (`jag_mailbox`, address at
 | 3 | raycast: one ray per column, doors and pushwalls included | `src/host/plat_raycast.c` |
 | 1 | textured wall columns | `src/host/plat_walls.c` |
 | 4 | scaled sprites and the weapon, clipped against the walls | `src/host/plat_walls.c` |
+| 5 | textured floor and ceiling (`FLOORS=1`; an overlay loaded over the raycast code, see [FLOORS.md](FLOORS.md)) | `src/host/plat_floor.c` |
 
 The C references are what the host builds use; the GPU output must match
 them pixel for pixel (`make jag-raycheck`, `make jag-demotest`). The

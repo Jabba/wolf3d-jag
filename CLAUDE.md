@@ -38,7 +38,7 @@ based on **Wolf4SDL**. Non-commercial hobby project.
   logic in parallel. ~31 ms per frame (~32 fps) at full view in Virtual
   Jaguar (`docs/perf-baseline.md`, `docs/plans/17a-optimization-strategies.md`).
   Open items are noted in the step files (episode 1 playthrough, PAL).
-  `make jag-demotest` passes in full in JagMCP (2026-11-30). GPU RAM is full (4056 of 4092 bytes).
+  `make jag-demotest` passes in full in JagMCP (2026-11-30). GPU RAM is full (4068 of 4092 bytes; more code goes in overlays, docs/FLOORS.md).
 - Debugging on a netlist-accurate emulator: JagMCP (`../JagMCP`), see
   `docs/JAGUAR.md`; `make jag-fast` skips the intro screens. Host tests:
   `make test-demos test-raycast host-be-test`.
@@ -55,6 +55,10 @@ based on **Wolf4SDL**. Non-commercial hobby project.
   refused for now (WL6 needs ~9 MB; open item in the step file).
 - Step 20 is done: non-GPL files removed; the history was squashed into a
   single commit and pushed (2026-12-01).
+- Branch `mod/floor-ceiling`: textured floor/ceiling (`FLOORS=1`, GPU cmd 5
+  overlay, `docs/FLOORS.md`); verified in JagMCP, hardware test pending.
+  The user's mod data (`Wolf3d_MOD/`, git-excluded) is only read, never
+  committed.
 - **Next work:** make the repo public (user's decision), manual checklist
   passes (BigPEmu, hardware), then a release tag.
   Tick checkboxes in the step files as tasks are completed, and update this

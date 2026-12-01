@@ -67,6 +67,12 @@ Jaguar Rx, "BPE" = BigPEmu. Register names as in Atari's `jaguar.inc`.
 - **m68k GCC aligns `int32_t` and pointers to 2 bytes.** Every table the
   GPU reads with `load`/`store` must be `__attribute__((aligned(4)))`.
 
+- **Division:** two `div` instructions back to back (the second dividing
+  the first's quotient) gave results off by one in JagMCP; the floor code
+  avoids GPU divisions (`docs/FLOORS.md`).
+- GPU RAM is full (4068 of 4092 bytes): further GPU code is loaded as an
+  overlay over the raycast code (`gpu_floor`).
+
 ## JagMCP (netlist-level emulator)
 
 `../JagMCP` (built with g++ 14: `cmake --preset release -DJAG_BUILD_APP=OFF

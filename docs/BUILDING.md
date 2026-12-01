@@ -174,6 +174,12 @@ Debug and test ROMs (each in its own build directory):
 | `make jag-memtest` | loads every map, shows free RAM |
 | `make jag-eetest` | EEPROM write/read-back test |
 
+## 8. Engine options
+
+`make rom FLOORS=1 DATA=...` builds textured floors and ceilings in
+`build/floors` (`FLOORCEIL` table, `IMPORT_WALLS` for textures from other
+data): see [FLOORS.md](FLOORS.md).
+
 ## Real hardware (optional)
 
 Not tested yet. Options: Skunkboard + `jcp` (in jaguar-sdk,
