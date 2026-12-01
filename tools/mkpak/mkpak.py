@@ -69,7 +69,23 @@ def swap_words(data, start, count, endian):
 # ---------------------------------------------------------------------------
 # VSWAP: same layout as PM_Startup() builds in memory (src/id_pm.c)
 
-def build_vswap(path, endian):
+def read_wall(path, page):
+    """Wall texture `page` (64x64 bytes) of another VSWAP file."""
+    f = open(path, 'rb').read()
+    chunks, spritestart, _ = struct.unpack_from('<HHH', f, 0)
+    if not 0 <= page < spritestart:
+        sys.exit('mkpak: %s: page %d is not a wall texture (0..%d)'
+                 % (path, page, spritestart - 1))
+    off = struct.unpack_from('<I', f, 6 + 4 * page)[0]
+    size = struct.unpack_from('<H', f, 6 + 4 * chunks + 2 * page)[0]
+    if not off or size != 4096:
+        sys.exit('mkpak: %s: wall page %d is empty' % (path, page))
+    return f[off:off + 4096]
+
+
+def build_vswap(path, endian, imports=None):
+    """imports: {page: 4096 bytes} replacing empty wall pages."""
+    imports = imports or {}
     f = open(path, 'rb').read()
     chunks, spritestart, soundstart = struct.unpack_from('<HHH', f, 0)
     offs = list(struct.unpack_from('<%dI' % chunks, f, 6))
@@ -88,6 +104,11 @@ def build_vswap(path, endian):
                 if i == chunks - 1:
                     infopadded = 1
         pageoffs.append(len(data))
+        if i in imports:
+            if offs[i] or i >= spritestart:
+                sys.exit('mkpak: --import-wall: page %d is not an empty wall page' % i)
+            data += imports[i]
+            continue
         if not offs[i]:
             continue                                # sparse page
         size = lens[i] if not offs[i + 1] else offs[i + 1] - offs[i]
@@ -367,6 +388,10 @@ def main():
     ap.add_argument('--adlibpcm', help='AdLib sounds as PCM (tools/adlib2pcm)')
     ap.add_argument('--musicpcm', help='music as ADPCM (adlib2pcm music)')
     ap.add_argument('-o', '--output', required=True)
+    ap.add_argument('--import-wall', action='append', default=[],
+                    metavar='VSWAP:FROM=TO',
+                    help='copy wall texture FROM of another VSWAP file into the '
+                         'empty wall page TO (repeatable)')
     ap.add_argument('--floorceil', help='floor/ceiling textures per level (floorceil.txt)')
     args = ap.parse_args()
 
@@ -379,13 +404,21 @@ def main():
             sys.exit('mkpak: missing %s.%s in %s (lower-case names expected)'
                      % (name, ext, d))
 
+    imports = {}
+    for spec in args.import_wall:
+        try:
+            src, pages = spec.rsplit(':', 1)
+            fr, to = (int(x) for x in pages.split('='))
+        except ValueError:
+            sys.exit('mkpak: --import-wall %s: expected VSWAP:FROM=TO' % spec)
+        imports[to] = read_wall(src, fr)
     floorceil = None
     if args.floorceil:
         if info['MAPPLANES'] < 3:
             sys.exit('mkpak: --floorceil needs a build with USE_FLOORCEILINGTEX (FLOORS=1)')
         floorceil = read_floorceil(args.floorceil, info['NUMMAPS'])
     sections = [
-        (b'VSWAP', build_vswap(os.path.join(d, 'vswap.' + ext), args.endian)),
+        (b'VSWAP', build_vswap(os.path.join(d, 'vswap.' + ext), args.endian, imports)),
         (b'GRAPH', build_graph(d, ext, info, args.endian)),
         (b'MAPS', build_maps(d, ext, info, args.endian, floorceil)),
         (b'AUDIO', build_audio(d, ext, info, args.endian)),

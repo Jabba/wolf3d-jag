@@ -1824,6 +1824,7 @@ FL_HEIGHTNUM	equ	10
 FL_PLANE	equ	11
 FL_TEXTURES	equ	12
 FL_ROWS		equ	13
+FL_UNIFORM	equ	14
 ;
 ; registers: r1 y, r2 halfheight, r3 viewwidth, r4 top row, r5 bottom row,
 ;  r6 pitch, r7 fl_wh (wallheight >> 3 in GPU RAM), r8 plane, r9 textures, r10 gu, r11 gv, r12 du,
@@ -1870,6 +1871,28 @@ fl_y0:
 	load	(r15+FL_VBUF),r0
 	add	r0,r5
 	add	r0,r4
+	movei	#fl_general,r31		; one texture pair for the whole level?
+	load	(r15+FL_UNIFORM),r0
+	move	r0,r17
+	shrq	#8,r17			; ceiling page
+	jump	EQ,(r31)
+	nop
+	shlq	#24,r0
+	shrq	#24,r0			; floor page
+	jump	EQ,(r31)
+	nop
+	shlq	#2,r17			; fast path: the two textures
+	add	r9,r17
+	load	(r17),r26
+	shlq	#2,r0
+	add	r9,r0
+	load	(r0),r28
+	movei	#fl_fast,r30
+	movei	#fl_row,r0
+	jump	T,(r0)
+	nop
+
+fl_general:				; per-tile textures, wall test
 	moveq	#0,r25
 	not	r25			; last pages: none
 	move	r25,r27
@@ -1883,8 +1906,10 @@ fl_whcopy:
 	subq	#1,r14
 	jr	NE,fl_whcopy
 	addq	#4,r16			; (delay slot)
-	movei	#255,r20
+	movei	#fl_gen,r30
 
+; one row's start: r10 gu, r11 gv, r12 du, r13 dv, r14 viewwidth, as in the C
+; version; returns to r30
 fl_row:
 	load	(r15+FL_VIEWHEIGHT),r2
 	shrq	#1,r2
@@ -1920,26 +1945,83 @@ fl_row:
 	FMUL
 	move	r17,r13
 	neg	r13
-	movei	#255,r20		; (FMUL uses r20)
 	load	(r15+FL_VIEWWIDTH),r14
 	move	r14,r0			; n = viewwidth / 2
 	shrq	#1,r0
-	move	r0,r29			; gu -= n * du (32 bits: low half
-	mult	r12,r29			; unsigned, high half signed)
-	move	r12,r30
-	sharq	#16,r30
-	imult	r0,r30
-	shlq	#16,r30
-	add	r30,r29
-	sub	r29,r10
-	move	r0,r29			; gv -= n * dv
-	mult	r13,r29
-	move	r13,r30
-	sharq	#16,r30
-	imult	r0,r30
-	shlq	#16,r30
-	add	r30,r29
-	sub	r29,r11
+	move	r0,r19			; gu -= n * du (32 bits: low half
+	mult	r12,r19			; unsigned, high half signed)
+	move	r12,r21
+	sharq	#16,r21
+	imult	r0,r21
+	shlq	#16,r21
+	add	r21,r19
+	sub	r19,r10
+	move	r0,r19			; gv -= n * dv
+	mult	r13,r19
+	move	r13,r21
+	sharq	#16,r21
+	imult	r0,r21
+	shlq	#16,r21
+	add	r21,r19
+	sub	r19,r11
+	jump	T,(r30)
+	nop
+
+; ---- fast path: one floor and one ceiling texture, no wall test (the walls
+; are drawn afterwards and cover exactly the pixels the C version skips).
+; r11 holds ~gv, so (~gv >> 10) & 63 = 63 - v and (~gv >> 16) & 63 = cury.
+.macro FPIX
+	move	r10,r17
+	shrq	#4,r17
+	and	r20,r17			; u << 6
+	move	r11,r18
+	shlq	#16,r18
+	shrq	#26,r18			; 63 - v
+	or	r18,r17			; texoffs
+	move	r26,r18
+	add	r17,r18
+	loadb	(r18),r18		; ceiling texel
+	add	r28,r17
+	loadb	(r17),r17		; floor texel
+	shlq	#8,r2
+	or	r18,r2
+	shlq	#8,r3
+	or	r17,r3
+	add	r12,r10			; gu += du
+	add	r13,r11			; ~gv -= dv
+.endm
+
+fl_fast:
+	not	r11
+	neg	r13
+	movei	#$FC0,r20
+	move	r4,r23
+	move	r5,r24
+	shrq	#2,r14			; groups of four pixels
+	movei	#fl_fpix,r31
+fl_fpix:
+	FPIX
+	FPIX
+	FPIX
+	FPIX
+	store	r2,(r23)
+	addq	#4,r23
+	store	r3,(r24)
+	subq	#1,r14
+	jump	NE,(r31)
+	addq	#4,r24			; (delay slot)
+	load	(r15+FL_PITCH),r0	; next rows
+	add	r0,r5
+	sub	r0,r4
+	addq	#1,r1
+	movei	#fl_fast,r30
+	movei	#fl_row,r0
+	jump	T,(r0)
+	nop
+
+; ---- general path ----------------------------------------------------------
+fl_gen:
+	movei	#255,r20
 	movei	#fl_wh,r16
 	move	r4,r23
 	move	r5,r24
@@ -2070,6 +2152,7 @@ fl_wdone:
 	add	r0,r5
 	sub	r0,r4
 	addq	#1,r1
+	movei	#fl_gen,r30
 	movei	#fl_row,r0
 	jump	T,(r0)
 	nop

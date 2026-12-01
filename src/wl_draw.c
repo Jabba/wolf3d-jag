@@ -1638,6 +1638,11 @@ void WallRefresh (void)
 
     min_wallheight = viewheight;
     RaycastPlat ();
+#ifdef USE_FLOORCEILINGTEX
+    // before the walls, which cover the pixels it must not draw (so the
+    // Jaguar GPU can skip the per-pixel wall test)
+    DrawFloorAndCeiling(vbuf, vbufPitch, min_wallheight);
+#endif
     FlushWalls ();
 }
 
@@ -1728,9 +1733,6 @@ void    ThreeDRefresh (void)
 #if defined(USE_FEATUREFLAGS) && defined(USE_CLOUDSKY)
     if(GetFeatureFlags() & FF_CLOUDSKY)
         DrawClouds(vbuf, vbufPitch, min_wallheight);
-#endif
-#ifdef USE_FLOORCEILINGTEX
-    DrawFloorAndCeiling(vbuf, vbufPitch, min_wallheight);
 #endif
 
 //

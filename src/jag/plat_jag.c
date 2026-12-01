@@ -138,16 +138,27 @@ void plat_draw_floor(const plat_floor_t *f)
 #endif
     gpu_command(5, f, 0, f->vbuf, f->pitch, f->viewheight);
 #ifdef JAG_FLOOR_CHECK
+    /* compare where the C version draws: rows y0.. below and above the
+     * middle, columns not covered by the walls (drawn after the floor) */
     plat_gpu_sync();
-    for (y = 0; y < h; y++)
-        for (x = 0; x < w; x++)
-            if (ref[y * w + x] != f->vbuf[y * f->pitch + x])
+    {
+        int half = h >> 1, y0 = f->min_wallheight >> 3, yy;
+        if (!y0) y0 = 1;
+        for (y = y0; y < half; y++)
+            for (x = 0; x < w; x++)
             {
-                char buf[80];
-                snprintf(buf, sizeof buf, "floor: GPU != C at x %d y %d (%d, %d)",
-                         x, y, f->vbuf[y * f->pitch + x], ref[y * w + x]);
-                jag_fatal(buf);
+                if (f->wallheight[x] >> 3 > y)
+                    continue;
+                for (yy = half + y; yy >= 0; yy = (yy == half + y) ? half - y - 1 : -1)
+                    if (ref[yy * w + x] != f->vbuf[yy * f->pitch + x])
+                    {
+                        char buf[80];
+                        snprintf(buf, sizeof buf, "floor: GPU != C at x %d y %d (%d, %d)",
+                                 x, yy, f->vbuf[yy * f->pitch + x], ref[yy * w + x]);
+                        jag_fatal(buf);
+                    }
             }
+    }
 #endif
 #endif
 }

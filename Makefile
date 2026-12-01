@@ -17,6 +17,9 @@ ifeq ($(FLOORS),1)
 BUILD   := build/floors
 FEATURE_CFLAGS := -DUSE_FLOORCEILINGTEX
 FLOORCEIL ?= $(abspath tools/mkpak/floorceil-wl1.txt)
+# IMPORT_WALLS: wall textures from other data, VSWAP:FROM=TO ... (into empty
+# wall pages; e.g. your own art for floors and ceilings)
+IMPORT_WALLS ?=
 else
 BUILD   := build
 endif
@@ -188,7 +191,8 @@ $(BUILD)/musicpcm.bin: $(BUILD)/adlib2pcm $(BUILD)/gfxinfo.json $(wildcard $(DAT
 	   $$(python3 -c "import json;i=json.load(open('$(BUILD)/gfxinfo.json'));print(i['STARTMUSIC'], i['NUMSNDCHUNKS']-i['STARTMUSIC'])") $@
 
 MKPAK := python3 tools/mkpak/mkpak.py --info $(BUILD)/gfxinfo.json --data $(DATA) --adlibpcm $(BUILD)/adlibpcm.bin --musicpcm $(BUILD)/musicpcm.bin \
-         $(if $(wildcard $(FLOORCEIL)),--floorceil $(FLOORCEIL))
+         $(if $(wildcard $(FLOORCEIL)),--floorceil $(FLOORCEIL)) \
+         $(foreach w,$(IMPORT_WALLS),--import-wall $(w))
 
 ## pak: big-endian asset pack for the Jaguar (and the m68k QEMU build)
 pak: $(BUILD)/assets-be.pak
@@ -281,7 +285,9 @@ jag: $(BUILD)/wolf3d.j64
 rom:
 	@variant=$$(python3 tools/checkdata.py "$(DATA)" $(BUILD)/data) || exit 1; \
 	 $(MAKE) --no-print-directory DATA=$(BUILD)/data \
-	     $(if $(filter 1,$(FLOORS)),FLOORCEIL=$(abspath $(FLOORCEIL))) $(BUILD)/wolf3d.j64 && \
+	     $(if $(filter 1,$(FLOORS)),FLOORCEIL=$(abspath $(FLOORCEIL))) \
+	     $(if $(IMPORT_WALLS),IMPORT_WALLS="$(foreach w,$(IMPORT_WALLS),$(abspath $(firstword $(subst :, ,$(w)))):$(lastword $(subst :, ,$(w))))") \
+	     $(BUILD)/wolf3d.j64 && \
 	 cp $(BUILD)/wolf3d.j64 $(BUILD)/wolf3d-$$variant.j64 && \
 	 echo "ROM: $(BUILD)/wolf3d-$$variant.j64 (contains your game data: do not share it)"
 

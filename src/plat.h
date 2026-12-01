@@ -132,7 +132,8 @@ void     plat_draw_shapes(const plat_shape_t *s, int n, const int32_t *wallheigh
  * pixel not covered by a wall (wallheight[x] >> 3 <= row), the map tile under
  * it gives plane[tile] = ceiling page << 8 | floor page (0 = not drawn) and
  * textures[page] the 64x64 texture. Host: C (src/host/plat_floor.c, the
- * reference); Jaguar: the GPU. All fields are 32 bits wide. */
+ * reference); Jaguar: the GPU. Called before the walls are drawn (pixels
+ * the walls cover may be written too). All fields are 32 bits wide. */
 typedef struct
 {
     uint8_t        *vbuf;               /* top left of the view */
@@ -143,6 +144,8 @@ typedef struct
     const uint8_t *const *textures;     /* [256] */
     const int32_t  *rows;               /* Jaguar: [y] dist, tex_step (set by
                                            plat_draw_floor) */
+    int32_t         uniform;            /* plane value if the same for every
+                                           tile, else 0 (a faster path) */
 } plat_floor_t;
 
 void     plat_draw_floor(const plat_floor_t *f);
