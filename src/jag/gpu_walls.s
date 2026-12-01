@@ -4,7 +4,8 @@
 ; output must be identical.
 ;
 ; Runs from GPU RAM, waiting for commands in the mailbox (src/jag/jag.h):
-;   cmd    = 1: wall columns, 3: raycast, 4: scaled shapes (see below)
+;   cmd    = 1: wall columns, 3: raycast, 4: scaled shapes (see below),
+;            5: textured floor/ceiling (gpu_floor, loaded over the raycast)
 ;   arg[0] = column table (walls: x, src, h - longwords)
 ;   arg[1] = number of columns
 ;   arg[2] = vbuf (top left of the view)
@@ -19,6 +20,10 @@
 	.long
 	.globl	gpu_walls
 	.globl	gpu_walls_end
+	.globl	gpu_floor
+	.globl	gpu_floor_end
+	.globl	ray_start
+	.globl	fl_wh_end
 gpu_walls:
 	.gpu
 	.org	$F03000
@@ -60,6 +65,10 @@ wait:
 	load	(r14+3),r4		; vbuf
 	load	(r14+4),r5		; pitch
 	load	(r14+5),r6		; viewheight
+	cmpq	#5,r0
+	movei	#ray_start,r31
+	jump	EQ,(r31)		; cmd 5: floor/ceiling (overlay, see gpu_floor)
+	nop
 	cmpq	#4,r0
 	movei	#s4_start,r31
 	jump	EQ,(r31)		; cmd 4: scaled shapes
@@ -1794,3 +1803,292 @@ ray_vars:
 	.data
 	.long
 gpu_walls_end:
+
+; ---- textured floor and ceiling (cmd 5) ----------------------------------------
+; plat_draw_floor_c() in src/host/plat_floor.c is the reference; the output
+; must be identical. GPU RAM is full, so this code is assembled at ray_start
+; and the 68000 copies it over the raycast after each raycast and copies the
+; raycast back before the next one (src/jag/plat_jag.c). arg[0] (r2) is the
+; plat_floor_t:
+FL_VBUF		equ	0
+FL_PITCH	equ	1
+FL_VIEWWIDTH	equ	2
+FL_VIEWHEIGHT	equ	3
+FL_MINWH	equ	4
+FL_WALLHEIGHT	equ	5
+FL_VIEWX	equ	6
+FL_VIEWY	equ	7
+FL_VIEWSIN	equ	8
+FL_VIEWCOS	equ	9
+FL_HEIGHTNUM	equ	10
+FL_PLANE	equ	11
+FL_TEXTURES	equ	12
+FL_ROWS		equ	13
+;
+; registers: r1 y, r2 halfheight, r3 viewwidth, r4 top row, r5 bottom row,
+;  r6 pitch, r7 fl_wh (wallheight >> 3 in GPU RAM), r8 plane, r9 textures, r10 gu, r11 gv, r12 du,
+;  r13 dv, r14 columns left, r15 plat_floor_t, r16 &fl_wh[x], r20 255;
+;  in the pixel loop r2/r3 four ceiling/floor pixels, r6/r7 their masks,
+;  r22 dist / tex_step, in the pixel loop the last tile's address, r29 its
+;  value, r23 top pixel, r24 bottom pixel, r25 last ceiling
+;  page, r26 its texture, r27 last floor page, r28 its texture,
+;  r30 fl_next, r31 fl_pix; FMUL uses r0, r17-r21
+
+	.68000
+	.data
+	.long
+gpu_floor:
+	.gpu
+	.org	ray_start
+
+	move	r2,r15
+	load	(r15+FL_VIEWHEIGHT),r2
+	shrq	#1,r2			; halfheight
+	load	(r15+FL_MINWH),r1
+	sharq	#3,r1			; y0 = min_wallheight >> 3
+	movei	#fl_exit,r31
+	cmp	r1,r2			; halfheight - y0
+	jump	MI,(r31)		; view obscured by walls
+	nop
+	cmpq	#0,r1
+	jr	NE,fl_y0
+	nop
+	moveq	#1,r1			; no division by zero
+fl_y0:
+	load	(r15+FL_PITCH),r6
+	load	(r15+FL_VIEWWIDTH),r3
+	load	(r15+FL_WALLHEIGHT),r7
+	load	(r15+FL_PLANE),r8
+	load	(r15+FL_TEXTURES),r9
+	move	r2,r5			; bottom = vbuf + pitch * (halfheight + y0)
+	add	r1,r5
+	mult	r6,r5
+	move	r2,r4			; top = vbuf + pitch * (halfheight - y0 - 1)
+	sub	r1,r4
+	subq	#1,r4
+	mult	r6,r4			; (unused when y0 == halfheight)
+	load	(r15+FL_VBUF),r0
+	add	r0,r5
+	add	r0,r4
+	moveq	#0,r25
+	not	r25			; last pages: none
+	move	r25,r27
+	movei	#fl_wh,r16		; wallheight[x] >> 3 into GPU RAM (fast to
+	move	r3,r14			; read for every pixel)
+fl_whcopy:
+	load	(r7),r0
+	addq	#4,r7
+	sharq	#3,r0
+	store	r0,(r16)
+	subq	#1,r14
+	jr	NE,fl_whcopy
+	addq	#4,r16			; (delay slot)
+	movei	#255,r20
+
+fl_row:
+	load	(r15+FL_VIEWHEIGHT),r2
+	shrq	#1,r2
+	movei	#fl_exit,r31
+	cmp	r2,r1			; y - halfheight
+	jump	PL,(r31)		; all rows done
+	nop
+	load	(r15+FL_ROWS),r0	; dist, tex_step = rows[y] (no GPU divisions)
+	move	r1,r18
+	shlq	#3,r18
+	add	r18,r0
+	load	(r0),r18		; dist
+	addq	#4,r0
+	load	(r0),r29		; tex_step
+	move	r18,r22
+	load	(r15+FL_VIEWCOS),r19	; gu = viewx + FixedMul(dist, viewcos)
+	FMUL
+	load	(r15+FL_VIEWX),r10
+	add	r17,r10
+	move	r22,r18			; gv = -viewy + FixedMul(dist, viewsin)
+	load	(r15+FL_VIEWSIN),r19
+	FMUL
+	load	(r15+FL_VIEWY),r11
+	neg	r11
+	add	r17,r11
+	move	r29,r18			; du = FixedMul(tex_step, viewsin)
+	move	r29,r22
+	load	(r15+FL_VIEWSIN),r19
+	FMUL
+	move	r17,r12
+	move	r22,r18			; dv = -FixedMul(tex_step, viewcos)
+	load	(r15+FL_VIEWCOS),r19
+	FMUL
+	move	r17,r13
+	neg	r13
+	movei	#255,r20		; (FMUL uses r20)
+	load	(r15+FL_VIEWWIDTH),r14
+	move	r14,r0			; n = viewwidth / 2
+	shrq	#1,r0
+	move	r0,r29			; gu -= n * du (32 bits: low half
+	mult	r12,r29			; unsigned, high half signed)
+	move	r12,r30
+	sharq	#16,r30
+	imult	r0,r30
+	shlq	#16,r30
+	add	r30,r29
+	sub	r29,r10
+	move	r0,r29			; gv -= n * dv
+	mult	r13,r29
+	move	r13,r30
+	sharq	#16,r30
+	imult	r0,r30
+	shlq	#16,r30
+	add	r30,r29
+	sub	r29,r11
+	movei	#fl_wh,r16
+	move	r4,r23
+	move	r5,r24
+	moveq	#0,r22			; last tile address: none
+	moveq	#0,r6			; masks: nothing drawn yet
+	moveq	#0,r7
+	movei	#fl_next,r30
+	movei	#fl_pix,r31
+
+; four pixels are collected in r2 (ceiling) and r3 (floor), with masks of the
+; bytes drawn in r6 and r7, and written as one longword (merged with the
+; screen where only some bytes are drawn)
+fl_pix:
+	shlq	#8,r2
+	shlq	#8,r3
+	shlq	#8,r6
+	shlq	#8,r7
+	load	(r16),r0		; wallheight[x] >> 3 <= y?
+	cmp	r0,r1			; y - (wallheight[x] >> 3)
+	jump	MI,(r30)		; covered by a wall
+	nop
+	move	r11,r17			; cury = (-(gv >> 16) - 1) & 63, * 64
+	not	r17
+	shlq	#10,r17
+	shrq	#20,r17
+	move	r10,r18			; curx = (gu >> 16) & 63
+	shlq	#10,r18
+	shrq	#26,r18
+	add	r18,r17
+	add	r17,r17
+	add	r8,r17
+	cmp	r17,r22			; same tile as the last pixel?
+	jr	EQ,fl_tile
+	nop
+	move	r17,r22
+	loadw	(r17),r29		; curtex = plane[cury][curx]
+fl_tile:
+	move	r29,r17
+	cmpq	#0,r17
+	jump	EQ,(r30)
+	nop
+	move	r10,r18			; texoffs = (u << 6) + 63 - v
+	shlq	#16,r18
+	shrq	#26,r18			; u = (gu >> 10) & 63
+	shlq	#6,r18
+	move	r11,r19
+	shlq	#16,r19
+	shrq	#26,r19			; v = (gv >> 10) & 63
+	sub	r19,r18
+	addq	#31,r18
+	addq	#32,r18
+	move	r17,r19
+	shrq	#8,r19			; ceiling page
+	jr	EQ,fl_bot
+	nop
+	cmp	r19,r25
+	jr	EQ,fl_tok
+	nop
+	move	r19,r25
+	shlq	#2,r19
+	add	r9,r19
+	load	(r19),r26
+fl_tok:
+	move	r26,r19
+	add	r18,r19
+	loadb	(r19),r19
+	or	r20,r6
+	or	r19,r2
+fl_bot:
+	shlq	#24,r17
+	shrq	#24,r17			; floor page
+	jump	EQ,(r30)
+	nop
+	cmp	r17,r27
+	jr	EQ,fl_bok
+	nop
+	move	r17,r27
+	shlq	#2,r17
+	add	r9,r17
+	load	(r17),r28
+fl_bok:
+	move	r28,r17
+	add	r18,r17
+	loadb	(r17),r17
+	or	r20,r7
+	or	r17,r3
+fl_next:
+	add	r12,r10			; gu += du
+	add	r13,r11			; gv += dv
+	addq	#4,r16
+	subq	#1,r14
+	move	r14,r0
+	shlq	#30,r0
+	jump	NE,(r31)		; not the 4th pixel yet
+	nop
+	cmpq	#0,r6			; write the ceiling longword
+	jr	EQ,fl_wbot
+	not	r6			; (delay slot) bytes not drawn
+	cmpq	#0,r6
+	jr	EQ,fl_tstore		; all drawn
+	nop
+	load	(r23),r0
+	and	r6,r0
+	or	r0,r2
+fl_tstore:
+	store	r2,(r23)
+fl_wbot:
+	cmpq	#0,r7			; the floor longword
+	jr	EQ,fl_wdone
+	not	r7
+	cmpq	#0,r7
+	jr	EQ,fl_bstore
+	nop
+	load	(r24),r0
+	and	r7,r0
+	or	r0,r3
+fl_bstore:
+	store	r3,(r24)
+fl_wdone:
+	addq	#4,r23
+	addq	#4,r24
+	moveq	#0,r6
+	moveq	#0,r7
+	cmpq	#0,r14
+	jump	NE,(r31)
+	nop
+	load	(r15+FL_PITCH),r0	; next rows
+	add	r0,r5
+	sub	r0,r4
+	addq	#1,r1
+	movei	#fl_row,r0
+	jump	T,(r0)
+	nop
+
+fl_exit:
+	movei	#$F03FFC,r0
+	load	(r0),r14
+	moveq	#0,r0
+	store	r0,(r14)		; cmd = 0: finished
+	movei	#gpu_start,r0
+	jump	T,(r0)
+	nop
+
+	.long
+fl_code_end:
+fl_wh		equ	fl_code_end	; [viewwidth] longs, not copied in: the
+fl_wh_end	equ	fl_wh+1280	; 68000 copies the raycast back up to here
+
+	.68000
+	.data
+	.long
+gpu_floor_end:

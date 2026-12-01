@@ -11,6 +11,7 @@
 #include "../plat.h"
 #include "../pak.h"
 #include "jag.h"
+#include "jagregs.h"
 
 extern const uint8_t __pak_start[], __pak_end[];
 
@@ -55,6 +56,100 @@ void plat_gpu_sync(void)
     while (jag_mailbox.cmd)
         ;
     __asm__ volatile ("" ::: "memory");
+}
+
+/* ---- textured floor/ceiling: GPU cmd 5, an overlay over the raycast ------
+ * GPU RAM is full, so gpu_floor (assembled at ray_start) is copied over the
+ * raycast code once the raycast is done, and the raycast is copied back
+ * before the next one. Both copies run while the GPU draws walls or sprites,
+ * whose code lies below ray_start. */
+extern const uint32_t gpu_floor[], gpu_floor_end[];
+extern const char ray_start[], fl_wh_end[];
+static int floor_loaded;
+
+static void gpu_overlay(const uint32_t *src, const uint32_t *end)
+{
+    volatile uint32_t *dst = (volatile uint32_t *)ray_start;
+    while (src < end)
+        *dst++ = *src++;                /* GPU RAM needs 32-bit writes */
+}
+
+static void raycast_restore(void)
+{
+    if (floor_loaded)
+    {
+        const uint32_t *ray = gpu_walls + ((uint32_t)ray_start - GPU_RAM_BASE) / 4;
+        gpu_overlay(ray, ray + (fl_wh_end - ray_start) / 4); /* code + fl_wh */
+        floor_loaded = 0;
+    }
+}
+
+void plat_draw_floor(const plat_floor_t *f)
+{
+#ifndef JAG_FLOOR_C
+    /* the GPU writes longwords: needs an aligned view whose width is a
+     * multiple of 4 (always true for the view sizes Wolf4SDL offers) */
+    if (((uint32_t)f->vbuf | f->pitch | f->viewwidth) & 3)
+#endif
+    {
+        plat_gpu_sync();
+        plat_draw_floor_c(f);
+        return;
+    }
+#ifndef JAG_FLOOR_C
+    if ((uint32_t)(fl_wh_end - ray_start) / 4 > (uint32_t)(gpu_walls_end - gpu_walls)
+                                    - ((uint32_t)ray_start - GPU_RAM_BASE) / 4)
+        jag_fatal("gpu_floor larger than the raycast it replaces");
+    if (!floor_loaded)
+    {
+        gpu_overlay(gpu_floor, gpu_floor_end);
+        floor_loaded = 1;
+    }
+    /* the per-row divisions of plat_draw_floor_c, computed here once per
+     * view size: dist = (heightnumerator / (y + 1)) << 5 and tex_step */
+    static int32_t rows[100 * 2] __attribute__((aligned(4)));
+    static int32_t rows_hn, rows_vw, rows_vh;
+    if (f->heightnumerator != rows_hn || f->viewwidth != rows_vw
+        || f->viewheight != rows_vh)
+    {
+        int y;
+        for (y = 0; y < f->viewheight >> 1 && y < 100; y++)
+        {
+            int32_t dist = (f->heightnumerator / (y + 1)) << 5;
+            rows[2 * y] = dist;
+            rows[2 * y + 1] = (dist << 8) / f->viewwidth / 175;
+        }
+        rows_hn = f->heightnumerator;
+        rows_vw = f->viewwidth;
+        rows_vh = f->viewheight;
+    }
+    ((plat_floor_t *)f)->rows = rows;
+#ifdef JAG_FLOOR_CHECK
+    /* the C version on a copy of the view must give the same pixels */
+    static uint8_t ref[320 * 200];
+    plat_floor_t c = *f;
+    int y, x, h = f->viewheight, w = f->viewwidth;
+    plat_gpu_sync();
+    for (y = 0; y < h; y++)
+        memcpy(ref + y * w, f->vbuf + y * f->pitch, w);
+    c.vbuf = ref;
+    c.pitch = w;
+    plat_draw_floor_c(&c);
+#endif
+    gpu_command(5, f, 0, f->vbuf, f->pitch, f->viewheight);
+#ifdef JAG_FLOOR_CHECK
+    plat_gpu_sync();
+    for (y = 0; y < h; y++)
+        for (x = 0; x < w; x++)
+            if (ref[y * w + x] != f->vbuf[y * f->pitch + x])
+            {
+                char buf[80];
+                snprintf(buf, sizeof buf, "floor: GPU != C at x %d y %d (%d, %d)",
+                         x, y, f->vbuf[y * f->pitch + x], ref[y * w + x]);
+                jag_fatal(buf);
+            }
+#endif
+#endif
 }
 
 void plat_draw_sprites(const plat_spritecol_t *cols, int n, uint8_t *vbuf,
@@ -114,6 +209,7 @@ void plat_raycast(plat_raycast_t *r)
     c.spotvis = vis; c.cols = cols; c.wallheight = wh;
     plat_raycast_c(&c);
 #endif
+    raycast_restore();                  /* the GPU may still draw sprites */
     plat_gpu_sync();
     jag_mailbox.arg[0] = (uint32_t)r;
     __asm__ volatile ("" ::: "memory");

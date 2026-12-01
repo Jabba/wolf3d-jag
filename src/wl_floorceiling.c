@@ -3,85 +3,38 @@
 #ifdef USE_FLOORCEILINGTEX
 
 #include "wl_def.h"
-#include "wl_shade.h"
+#include "plat.h"
 
 // Textured Floor and Ceiling by DarkOne
 // With multi-textured floors and ceilings stored in lower and upper bytes of
 // according tile in third mapplane, respectively.
+// wolf3d-jag: the drawing loop moved unchanged to plat_draw_floor (C
+// reference src/host/plat_floor.c, GPU on the Jaguar); shading not ported.
 void DrawFloorAndCeiling(byte *vbuf, unsigned vbufPitch, int min_wallheight)
 {
-    fixed dist;                                // distance to row projection
-    fixed tex_step;                            // global step per one screen pixel
-    fixed gu, gv, du, dv;                      // global texture coordinates
-    int u, v;                                  // local texture coordinates
-    byte *toptex, *bottex;
-    unsigned lasttoptex = 0xffffffff, lastbottex = 0xffffffff;
+    static const uint8_t *textures[256] __attribute__((aligned(4)));
+    static plat_floor_t f __attribute__((aligned(4)));
+    int i;
 
-    int halfheight = viewheight >> 1;
-    int y0 = min_wallheight >> 3;              // starting y value
-    if(y0 > halfheight)
-        return;                                // view obscured by walls
-    if(!y0) y0 = 1;                            // don't let division by zero
-    unsigned bot_offset0 = vbufPitch * (halfheight + y0);
-    unsigned top_offset0 = vbufPitch * (halfheight - y0 - 1);
+    // wall pages are copied to RAM per level: refresh the table when they move
+    if (textures[0] != PM_GetTexture(0))
+        for (i = 0; i < 256; i++)
+            textures[i] = PM_GetTexture(i < PMSpriteStart ? i : 0);
 
-    // draw horizontal lines
-    for(int y = y0, bot_offset = bot_offset0, top_offset = top_offset0;
-        y < halfheight; y++, bot_offset += vbufPitch, top_offset -= vbufPitch)
-    {
-        dist = (heightnumerator / (y + 1)) << 5;
-        gu =  viewx + FixedMul(dist, viewcos);
-        gv = -viewy + FixedMul(dist, viewsin);
-        tex_step = (dist << 8) / viewwidth / 175;
-        du =  FixedMul(tex_step, viewsin);
-        dv = -FixedMul(tex_step, viewcos);
-        gu -= (viewwidth >> 1) * du;
-        gv -= (viewwidth >> 1) * dv; // starting point (leftmost)
-#ifdef USE_SHADING
-        byte *curshades = shadetable[GetShade(y << 3)];
-#endif
-        for(int x = 0, bot_add = bot_offset, top_add = top_offset;
-            x < viewwidth; x++, bot_add++, top_add++)
-        {
-            if(wallheight[x] >> 3 <= y)
-            {
-                int curx = (gu >> TILESHIFT) & (MAPSIZE - 1);
-                int cury = (-(gv >> TILESHIFT) - 1) & (MAPSIZE - 1);
-                unsigned curtex = MAPSPOT(curx, cury, 2);
-                if(curtex)
-                {
-                    unsigned curtoptex = curtex >> 8;
-                    if (curtoptex != lasttoptex)
-                    {
-                        lasttoptex = curtoptex;
-                        toptex = PM_GetTexture(curtoptex);
-                    }
-                    unsigned curbottex = curtex & 0xff;
-                    if (curbottex != lastbottex)
-                    {
-                        lastbottex = curbottex;
-                        bottex = PM_GetTexture(curbottex);
-                    }
-                    u = (gu >> (TILESHIFT - TEXTURESHIFT)) & (TEXTURESIZE - 1);
-                    v = (gv >> (TILESHIFT - TEXTURESHIFT)) & (TEXTURESIZE - 1);
-                    unsigned texoffs = (u << TEXTURESHIFT) + (TEXTURESIZE - 1) - v;
-#ifdef USE_SHADING
-                    if(curtoptex)
-                        vbuf[top_add] = curshades[toptex[texoffs]];
-                    if(curbottex)
-                        vbuf[bot_add] = curshades[bottex[texoffs]];
-#else
-                    if(curtoptex)
-                        vbuf[top_add] = toptex[texoffs];
-                    if(curbottex)
-                        vbuf[bot_add] = bottex[texoffs];
-#endif
-                }
-            }
-            gu += du;
-            gv += dv;
-        }
-    }
+    f.vbuf = vbuf;
+    f.pitch = vbufPitch;
+    f.viewwidth = viewwidth;
+    f.viewheight = viewheight;
+    f.min_wallheight = min_wallheight;
+    f.wallheight = (const int32_t *) wallheight;
+    f.viewx = viewx;
+    f.viewy = viewy;
+    f.viewsin = viewsin;
+    f.viewcos = viewcos;
+    f.heightnumerator = heightnumerator;
+    f.plane = mapsegs[2];
+    f.textures = textures;
+    plat_draw_floor(&f);
 }
 
 #endif

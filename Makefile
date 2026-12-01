@@ -68,9 +68,11 @@ $(GEN_TABLES): $(BUILD)/mktables
 
 HOST_OBJS     := $(GAME_SRCS:src/%.c=$(BUILD)/host/%.o) $(BUILD)/host/gen/wl_tables.o
 SDL_OBJS      := $(BUILD)/host/host/plat_sdl.o $(BUILD)/host/host/plat_files.o \
-                 $(BUILD)/host/host/plat_walls.o $(BUILD)/host/host/plat_raycast.o
+                 $(BUILD)/host/host/plat_walls.o $(BUILD)/host/host/plat_raycast.o \
+                 $(BUILD)/host/host/plat_floor.o
 HEADLESS_OBJS := $(BUILD)/host/host/plat_headless.o $(BUILD)/host/host/plat_files.o \
-                 $(BUILD)/host/host/plat_walls.o $(BUILD)/host/host/plat_raycast.o
+                 $(BUILD)/host/host/plat_walls.o $(BUILD)/host/host/plat_raycast.o \
+                 $(BUILD)/host/host/plat_floor.o
 
 $(BUILD)/host/%.o: src/%.c
 	@mkdir -p $(dir $@)
@@ -106,7 +108,7 @@ QEMU_M68K ?= qemu-m68k -L /usr/m68k-linux-gnu
 # do not. Standard C precision makes the float code round like the targets.
 BEFLAGS  ?= -fexcess-precision=standard
 BE_OBJS  := $(GAME_SRCS:src/%.c=$(BUILD)/be/%.o) $(BUILD)/be/host/plat_headless.o \
-            $(BUILD)/be/host/plat_files.o $(BUILD)/be/host/plat_walls.o $(BUILD)/be/host/plat_raycast.o \
+            $(BUILD)/be/host/plat_files.o $(BUILD)/be/host/plat_walls.o $(BUILD)/be/host/plat_raycast.o $(BUILD)/be/host/plat_floor.o \
             $(BUILD)/be/gen/wl_tables.o
 
 $(BUILD)/be/gen/wl_tables.o: $(GEN_TABLES)
@@ -256,7 +258,8 @@ $(BUILD)/crashtest.elf: $(JAG_SYS_OBJS) $(BUILD)/jag/boot/boot-crash.o $(BUILD)/
 
 ## jag: the game for the Jaguar -> build/wolf3d.j64 (data from $(DATA))
 JAG_GAME_OBJS := $(GAME_SRCS:src/%.c=$(BUILD)/jaggame/%.o) $(BUILD)/jaggame/gen/wl_tables.o \
-                 $(BUILD)/jag/plat_jag.o $(BUILD)/jag/jag_eeprom.o $(BUILD)/jag/gpu_walls.o $(BUILD)/jag/dsp_sound.o $(BUILD)/jaggame/host/plat_raycast.o
+                 $(BUILD)/jag/plat_jag.o $(BUILD)/jag/jag_eeprom.o $(BUILD)/jag/gpu_walls.o $(BUILD)/jag/dsp_sound.o $(BUILD)/jaggame/host/plat_raycast.o \
+                 $(BUILD)/jaggame/host/plat_floor.o
 JAG_GAME_CFLAGS := $(JCFLAGS) $(JAG_EXTRA) $(FEATURE_CFLAGS) -DJAGUAR -DWOLF_GEN_TABLES -Isrc -Wno-missing-braces -Wno-format \
                    -Wno-sign-compare -Wno-unused-parameter -Wno-implicit-fallthrough \
                    -Wno-missing-field-initializers -Wno-unused-but-set-variable -Wno-type-limits

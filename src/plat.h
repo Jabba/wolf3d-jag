@@ -127,6 +127,28 @@ typedef struct
 void     plat_draw_shapes(const plat_shape_t *s, int n, const int32_t *wallheight,
                           int viewwidth, uint8_t *vbuf, int pitch, int viewheight);
 
+/* Textured floor and ceiling (Wolf4SDL's DrawFloorAndCeiling, by DarkOne;
+ * USE_FLOORCEILINGTEX). Draws the rows below and above the walls: for each
+ * pixel not covered by a wall (wallheight[x] >> 3 <= row), the map tile under
+ * it gives plane[tile] = ceiling page << 8 | floor page (0 = not drawn) and
+ * textures[page] the 64x64 texture. Host: C (src/host/plat_floor.c, the
+ * reference); Jaguar: the GPU. All fields are 32 bits wide. */
+typedef struct
+{
+    uint8_t        *vbuf;               /* top left of the view */
+    int32_t         pitch, viewwidth, viewheight, min_wallheight;
+    const int32_t  *wallheight;         /* [viewwidth] */
+    int32_t         viewx, viewy, viewsin, viewcos, heightnumerator;
+    const uint16_t *plane;              /* [64][64] map plane 2, by y then x */
+    const uint8_t *const *textures;     /* [256] */
+    const int32_t  *rows;               /* Jaguar: [y] dist, tex_step (set by
+                                           plat_draw_floor) */
+} plat_floor_t;
+
+void     plat_draw_floor(const plat_floor_t *f);
+/* The C version (also linked into the Jaguar build for comparison). */
+void     plat_draw_floor_c(const plat_floor_t *f);
+
 /* Wait until drawing started by plat_draw_walls/plat_draw_sprites has
  * finished (they may return before the image is complete: on the Jaguar
  * the GPU draws while the 68000 continues). Needed before the 68000 reads
