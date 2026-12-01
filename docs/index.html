@@ -290,7 +290,7 @@ svg .small { font-size: 11px; fill: var(--muted); }
   <li><b>GPU:</b> its 4 KB were full, so the floor program is an overlay that the 68000 copies over the raycast code after each raycast, and back before the next. A fast loop for one texture pair per level needs about 19 instructions per pixel. The per-row divisions come from a table made by the 68000, because back-to-back GPU divisions gave slightly different results.</li>
   <li><b>Checks:</b> a test build compares every frame's GPU floor with the C version, pixel for pixel.</li>
 </ul>
-<p>Floors cost about 5&nbsp;ms per frame in the emulator, mainly the two texture reads per pixel. Details in <a href="FLOORS.md">FLOORS.md</a>.</p>
+<p>Floors cost about 45&ndash;60&nbsp;ms per frame in the cycle-accurate emulator (a frame takes about 140 instead of 80&ndash;100&nbsp;ms), mainly the GPU&rsquo;s two texture reads per pixel; making that cheaper is the next work. Details in <a href="FLOORS.md">FLOORS.md</a>.</p>
 
 <h2 id="modding">What this means for mods</h2>
 <p>Since the engine reads all content from the asset pack, a mod is mostly new data: maps in <code>GAMEMAPS</code>, textures and sprites in <code>VSWAP</code>, pictures in <code>VGAGRAPH</code>, sounds in <code>AUDIOT</code>. <code>make rom</code> builds changed data (it warns that the version is unknown) as long as it keeps the shareware layout and the result fits in 6&nbsp;MB. A mod made entirely of new content contains nothing from id, so its cartridge image could be shared freely.</p>

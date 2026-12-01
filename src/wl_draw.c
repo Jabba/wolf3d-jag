@@ -276,11 +276,17 @@ int postwidth;
 
 #ifdef WOLF_PROFILE
 // Frame-time breakdown (WOLF_PROFILE builds): average over 16 frames, drawn in
-// the top left corner of the view, in 1/10 ms:
-// C = clear, W = walls (raycast + draw), S = sprites, P = weapon,
-// F = flip (copy to the display), T = whole frame (incl. game logic),
-// D = wall column drawing (ScalePost, part of W).
-enum { PR_CLEAR, PR_WALLS, PR_SPRITES, PR_WEAPON, PR_FLIP, PR_TOTAL, PR_POSTS, PR_GPUWAIT, PR_SHOW, PR_STAT, PR_ACT, PR_NUM };
+// the top left corner of the view, in 1/10 ms, in frame order:
+// line 1: G = waiting for the GPU (previous frame), V = show it (copy to the
+//   display), X = clear the visibility map, U = view setup, C = start the
+//   view clear, R = raycast (GPU; 68000 waits), F = floor (posting it),
+//   W = posting the walls (waits for the floor), S = sprites (statics,
+//   actors), P = weapon and posting the shapes (waits for the walls);
+// line 2: L = everything outside the 3D view (game logic, status bar, input),
+//   T = whole frame.
+enum { PR_CLEAR, PR_WALLS, PR_SPRITES, PR_WEAPON, PR_FLIP, PR_TOTAL, PR_POSTS, PR_GPUWAIT, PR_SHOW, PR_STAT, PR_ACT,
+       PR_VIS, PR_SETUP, PR_RAY, PR_FLOOR, PR_LOGIC, PR_NUM };
+static uint32_t prof_end;
 static uint32_t prof_acc[PR_NUM], prof_avg[PR_NUM], prof_t, prof_frame;
 static int prof_n;
 #define PROF_START()  (prof_t = plat_prof_us())
@@ -288,18 +294,21 @@ static int prof_n;
 
 static void ProfileOverlay (void)
 {
-    char buf[64];
-    snprintf(buf, sizeof(buf), "G%lu V%lu C%lu W%lu S%lu(%lu,%lu) P%lu T%lu",
-             (unsigned long) prof_avg[PR_GPUWAIT] / 100, (unsigned long) prof_avg[PR_SHOW] / 100,
-             (unsigned long) prof_avg[PR_CLEAR] / 100, (unsigned long) prof_avg[PR_WALLS] / 100,
-             (unsigned long) prof_avg[PR_SPRITES] / 100,
-             (unsigned long) prof_avg[PR_STAT] / 100, (unsigned long) prof_avg[PR_ACT] / 100, (unsigned long) prof_avg[PR_WEAPON] / 100,
-             (unsigned long) prof_avg[PR_TOTAL] / 100);
+    char buf[80];
+#define PA(s) ((unsigned long) prof_avg[s] / 100)
     fontnumber = 0;
     SETFONTCOLOR(15,0);
+    VWB_Bar(viewscreenx, viewscreeny, 240, 20, 0);
+    snprintf(buf, sizeof(buf), "G%lu V%lu X%lu U%lu C%lu R%lu F%lu W%lu S%lu(%lu,%lu) P%lu",
+             PA(PR_GPUWAIT), PA(PR_SHOW), PA(PR_VIS), PA(PR_SETUP), PA(PR_CLEAR),
+             PA(PR_RAY), PA(PR_FLOOR), PA(PR_WALLS), PA(PR_SPRITES), PA(PR_STAT),
+             PA(PR_ACT), PA(PR_WEAPON));
     PrintX = viewscreenx + 2; PrintY = viewscreeny + 1;
-    VWB_Bar(viewscreenx, viewscreeny, 200, 10, 0);
     US_Print(buf);
+    snprintf(buf, sizeof(buf), "L%lu T%lu", PA(PR_LOGIC), PA(PR_TOTAL));
+    PrintX = viewscreenx + 2; PrintY = viewscreeny + 10;
+    US_Print(buf);
+#undef PA
 }
 #else
 #define PROF_START()
@@ -1641,6 +1650,7 @@ void WallRefresh (void)
 
     min_wallheight = viewheight;
     RaycastPlat ();
+    PROF_MARK(PR_RAY);
 #ifdef USE_FLOORCEILINGTEX
     if (floorcovers && !(min_wallheight >> 3))
     {
@@ -1653,6 +1663,7 @@ void WallRefresh (void)
     // before the walls, which cover the pixels it must not draw (so the
     // Jaguar GPU can skip the per-pixel wall test)
     DrawFloorAndCeiling(vbuf, vbufPitch, min_wallheight);
+    PROF_MARK(PR_FLOOR);
 #endif
     FlushWalls ();
 }
@@ -1689,7 +1700,10 @@ void    ThreeDRefresh (void)
 #ifdef WOLF_PROFILE
     uint32_t frame_start = plat_prof_us();
     if (prof_frame)
+    {
         prof_acc[PR_TOTAL] += frame_start - prof_frame;
+        prof_acc[PR_LOGIC] += frame_start - prof_end;
+    }
     prof_frame = frame_start;
     PROF_START();
 #endif
@@ -1715,6 +1729,7 @@ void    ThreeDRefresh (void)
 
     memset(spotvis,0,maparea);
     spotvis[player->tilex][player->tiley] = 1;       // Detect all sprites over player fix
+    PROF_MARK(PR_VIS);
 
     vbuf = VL_LockSurface(screenBuffer);
     if(vbuf == NULL) return;
@@ -1729,6 +1744,9 @@ void    ThreeDRefresh (void)
 //
 #ifdef USE_FLOORCEILINGTEX
     floorcovers = FloorCoversView();
+#endif
+    PROF_MARK(PR_SETUP);
+#ifdef USE_FLOORCEILINGTEX
     if (!floorcovers)
 #endif
     VGAClearScreen ();
@@ -1832,6 +1850,7 @@ void    ThreeDRefresh (void)
             }
             prof_n = 0;
         }
+        prof_end = plat_prof_us();
 #endif
     }
 

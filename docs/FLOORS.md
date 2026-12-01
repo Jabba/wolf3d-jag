@@ -94,14 +94,17 @@ GPU draws walls or sprites, whose code lies below.
 
 ## Cost
 
-JagMCP, `WOLF_PROFILE`, the same demo, frame time in 0.1 ms units:
+JagMCP, `WOLF_PROFILE`, the same demo, frame time in ms:
 
 | | frame |
 |---|---|
 | no floors | 80-108 |
 | first GPU version | 172-206 |
-| order + fast path | 141-152 |
+| order + fast path | 138-151 |
 
-What remains is mostly the two texel reads per pixel from DRAM. Drawing the
+The finer profile (2026-12-01) puts the GPU floor at about 40 ms per frame
+(the walls wait for it), plus about 4 ms on the 68000 for copying the
+overlay in and the raycast back. What remains on the GPU is mostly the two
+texel reads per pixel from DRAM. Drawing the
 floor at half horizontal resolution would roughly halve it again (not done:
 it would no longer match the PC version). Not yet tested on hardware.
