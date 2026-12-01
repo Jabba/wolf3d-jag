@@ -58,6 +58,9 @@ void     jag_blit_copy_screen(void *dst, const void *src);
 void     jag_blit_wait(void);
 /* Blitter: fill w x h (dst 8-byte aligned, w multiple of 8, pitch 320). */
 void     jag_blit_fill(void *dst, int w, int h, uint8_t color);
+void     jag_blit_fill2(void *dst1, int h1, uint8_t color1,
+                        void *dst2, int h2, uint8_t color2, int w);
+void     jag_blit_poll(void);
 
 /* ---- debug console (text drawn into the framebuffer) ------------------- */
 

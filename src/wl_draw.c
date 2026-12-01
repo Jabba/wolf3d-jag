@@ -653,9 +653,8 @@ void VGAClearScreen (void)
         memset(ptr, shadetable[GetShade((y - viewheight / 2) << 3)][0x19], viewwidth);
 #else
     (void) y;
-    plat_fill(ptr, vbufPitch, viewwidth, viewheight / 2, ceiling);
-    plat_fill(ptr + (viewheight / 2) * vbufPitch, vbufPitch, viewwidth,
-              viewheight - viewheight / 2, 0x19);
+    plat_clear_view(ptr, vbufPitch, viewwidth, viewheight / 2, ceiling,
+                    viewheight - viewheight / 2, 0x19);
 #endif
 }
 
@@ -1629,6 +1628,10 @@ int RaycastTest (char *report, int size)
 ====================
 */
 
+#ifdef USE_FLOORCEILINGTEX
+static boolean floorcovers;     // view not cleared: the floor covers it
+#endif
+
 void WallRefresh (void)
 {
     xpartialdown = viewx&(TILEGLOBAL-1);
@@ -1639,6 +1642,14 @@ void WallRefresh (void)
     min_wallheight = viewheight;
     RaycastPlat ();
 #ifdef USE_FLOORCEILINGTEX
+    if (floorcovers && !(min_wallheight >> 3))
+    {
+        // the floor starts at row 1 then: clear the two middle rows (the
+        // walls drawn after it cover the rest)
+        int half = viewheight / 2;
+        plat_clear_view(vbuf + (half - 1) * vbufPitch, vbufPitch, viewwidth,
+                        1, vgaCeiling[gamestate.episode*10+mapon], 1, 0x19);
+    }
     // before the walls, which cover the pixels it must not draw (so the
     // Jaguar GPU can skip the per-pixel wall test)
     DrawFloorAndCeiling(vbuf, vbufPitch, min_wallheight);
@@ -1716,6 +1727,10 @@ void    ThreeDRefresh (void)
 //
 // follow the walls from there to the right, drawing as we go
 //
+#ifdef USE_FLOORCEILINGTEX
+    floorcovers = FloorCoversView();
+    if (!floorcovers)
+#endif
     VGAClearScreen ();
     PROF_MARK(PR_CLEAR);
 #if defined(USE_FEATUREFLAGS) && defined(USE_STARSKY)

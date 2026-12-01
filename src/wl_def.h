@@ -1461,6 +1461,7 @@ static inline longword READLONGWORD_(byte **ptr)
 
 #ifdef USE_FLOORCEILINGTEX
     void DrawFloorAndCeiling(byte *vbuf, unsigned vbufPitch, int min_wallheight);
+    boolean FloorCoversView(void);
 #endif
 
 #ifdef USE_PARALLAX

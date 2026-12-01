@@ -280,10 +280,33 @@ void jag_queue_clut(const uint16_t *rgb16)
 
 /* ---- Blitter --------------------------------------------------------------- */
 
+/* A second fill waiting for the Blitter (jag_blit_fill2) */
+static struct { void *dst; int w, h; uint8_t color; } blit_next;
+static volatile int blit_pending;
+
+static void blit_fill_start(void *dst, int w, int h, uint8_t color);
+
+/* Start the pending fill if the Blitter is idle (call while waiting). */
+void jag_blit_poll(void)
+{
+    if (blit_pending && (B_CMD & 1))
+    {
+        blit_pending = 0;
+        blit_fill_start(blit_next.dst, blit_next.w, blit_next.h, blit_next.color);
+    }
+}
+
+/* Wait until the Blitter is idle, including a pending fill. */
 void jag_blit_wait(void)
 {
-    while (!(B_CMD & 1))
-        ;
+    for (;;)
+    {
+        while (!(B_CMD & 1))
+            ;
+        if (!blit_pending)
+            return;
+        jag_blit_poll();
+    }
 }
 
 /* Copy a 320x200 8bpp image (both 8-byte aligned) in phrase mode. */
@@ -310,12 +333,11 @@ void jag_blit_copy_screen(void *dst, const void *src)
 
 /* Fill a rectangle with one colour (pattern fill, phrase mode). dst must be
  * 8-byte aligned, w a multiple of 8, lines 320 pixels apart. */
-void jag_blit_fill(void *dst, int w, int h, uint8_t color)
+static void blit_fill_start(void *dst, int w, int h, uint8_t color)
 {
     const uint32_t flags = BLIT_PITCH1 | BLIT_PIXEL8 | BLIT_WID320 | BLIT_XADDPHR;
     uint32_t c = color * 0x01010101u;
 
-    jag_blit_wait();
     A1_BASE = (uint32_t)dst;
     A1_FLAGS = flags;
     A1_PIXEL = 0;
@@ -326,7 +348,27 @@ void jag_blit_fill(void *dst, int w, int h, uint8_t color)
     (&B_PATD)[1] = c;
     B_COUNT = ((uint32_t)h << 16) | (uint32_t)w;
     B_CMD = BLIT_PATDSEL | BLIT_UPDA1;
+}
+
+void jag_blit_fill(void *dst, int w, int h, uint8_t color)
+{
     jag_blit_wait();
+    blit_fill_start(dst, w, h, color);
+    jag_blit_wait();
+}
+
+/* Two fills, returning at once: the first starts now, the second when the
+ * Blitter is next found idle (jag_blit_poll, jag_blit_wait). */
+void jag_blit_fill2(void *dst1, int h1, uint8_t color1,
+                    void *dst2, int h2, uint8_t color2, int w)
+{
+    jag_blit_wait();
+    blit_next.dst = dst2;
+    blit_next.w = w;
+    blit_next.h = h2;
+    blit_next.color = color2;
+    blit_fill_start(dst1, w, h1, color1);
+    blit_pending = h2 > 0;
 }
 
 /* ---- GPU ----------------------------------------------------------------- */

@@ -40,6 +40,7 @@ void plat_init(void)
 static void gpu_command(uint32_t cmd, const void *table, int n, uint8_t *vbuf,
                         int pitch, int viewheight)
 {
+    jag_blit_wait();                    /* the view is cleared first */
     while (jag_mailbox.cmd)             /* previous command still running */
         ;
     jag_mailbox.arg[0] = (uint32_t)table;
@@ -53,6 +54,7 @@ static void gpu_command(uint32_t cmd, const void *table, int n, uint8_t *vbuf,
 
 void plat_gpu_sync(void)
 {
+    jag_blit_wait();                    /* a view clear (plat_clear_view) */
     while (jag_mailbox.cmd)
         ;
     __asm__ volatile ("" ::: "memory");
@@ -183,6 +185,19 @@ void plat_draw_shapes(const plat_shape_t *s, int n, const int32_t *wallheight,
     gpu_command(4, s, n, vbuf, pitch, viewheight);
 }
 
+void plat_clear_view(uint8_t *dst, int pitch, int w, int h1, uint8_t c1,
+                     int h2, uint8_t c2)
+{
+    plat_gpu_sync();
+    if (pitch == JAG_SCREENW && !((uintptr_t)dst & 7) && !(w & 7))
+        jag_blit_fill2(dst, h1, c1, dst + h1 * pitch, h2, c2, w);
+    else
+    {
+        plat_fill(dst, pitch, w, h1, c1);
+        plat_fill(dst + h1 * pitch, pitch, w, h2, c2);
+    }
+}
+
 void plat_fill(uint8_t *dst, int pitch, int w, int h, uint8_t color)
 {
     if (h <= 0 || w <= 0)
@@ -221,12 +236,14 @@ void plat_raycast(plat_raycast_t *r)
     plat_raycast_c(&c);
 #endif
     raycast_restore();                  /* the GPU may still draw sprites */
-    plat_gpu_sync();
+    while (jag_mailbox.cmd)             /* the GPU only: the Blitter may */
+        ;                               /* still clear the view */
+    __asm__ volatile ("" ::: "memory");
     jag_mailbox.arg[0] = (uint32_t)r;
     __asm__ volatile ("" ::: "memory");
     jag_mailbox.cmd = 3;
     while (jag_mailbox.cmd)
-        ;
+        jag_blit_poll();                /* the view clear runs meanwhile */
     __asm__ volatile ("" ::: "memory");
 #ifdef JAG_RAYCAST_CHECK
     {

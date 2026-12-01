@@ -162,6 +162,12 @@ void     plat_gpu_sync(void);
 /* Fill a w x h rectangle (pitch bytes per line) with one colour. */
 void     plat_fill(uint8_t *dst, int pitch, int w, int h, uint8_t color);
 
+/* Clear the 3D view: h1 rows of colour c1, then h2 rows of c2. May return
+ * before it is done (Jaguar: the Blitter, while the GPU raycasts); drawing
+ * into the view (plat_draw_*, plat_gpu_sync) waits for it. */
+void     plat_clear_view(uint8_t *dst, int pitch, int w, int h1, uint8_t c1,
+                         int h2, uint8_t c2);
+
 /* ---- time ------------------------------------------------------------- */
 
 /* Time in milliseconds since plat_init(). */
