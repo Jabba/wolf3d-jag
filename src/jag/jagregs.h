@@ -55,6 +55,7 @@
 #define BLIT_PITCH1  0x00000000
 #define BLIT_PIXEL8  0x00000018
 #define BLIT_WID320  0x00004200
+#define BLIT_WID64   0x00003000
 #define BLIT_XADDPHR 0x00000000
 
 /* INT1 bits: enables (low byte), clear pending (high byte) */

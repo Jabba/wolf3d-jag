@@ -185,6 +185,14 @@ void plat_draw_shapes(const plat_shape_t *s, int n, const int32_t *wallheight,
     gpu_command(4, s, n, vbuf, pitch, viewheight);
 }
 
+void plat_clear_map(uint8_t *map)
+{
+    if ((uintptr_t)map & 7)
+        memset(map, 0, 64 * 64);
+    else
+        jag_blit_clear_map(map);        /* ~30x faster than the 68000 */
+}
+
 void plat_clear_view(uint8_t *dst, int pitch, int w, int h1, uint8_t c1,
                      int h2, uint8_t c2)
 {

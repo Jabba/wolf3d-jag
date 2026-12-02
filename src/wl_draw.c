@@ -1727,7 +1727,7 @@ void    ThreeDRefresh (void)
         PROF_MARK(PR_SHOW);
     }
 
-    memset(spotvis,0,maparea);
+    plat_clear_map(&spotvis[0][0]);
     spotvis[player->tilex][player->tiley] = 1;       // Detect all sprites over player fix
     PROF_MARK(PR_VIS);
 

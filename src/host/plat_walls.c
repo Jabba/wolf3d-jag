@@ -171,6 +171,12 @@ void plat_gpu_sync(void)
 {
 }
 
+void plat_clear_map(uint8_t *map)
+{
+    for (int i = 0; i < 64 * 64; i++)
+        map[i] = 0;
+}
+
 void plat_clear_view(uint8_t *dst, int pitch, int w, int h1, uint8_t c1,
                      int h2, uint8_t c2)
 {

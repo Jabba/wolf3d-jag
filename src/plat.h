@@ -162,6 +162,10 @@ void     plat_gpu_sync(void);
 /* Fill a w x h rectangle (pitch bytes per line) with one colour. */
 void     plat_fill(uint8_t *dst, int pitch, int w, int h, uint8_t color);
 
+/* Clear a 64 x 64 byte map (the visibility map) to 0. Jaguar: the Blitter
+ * when map is 8-byte aligned. Returns when done. */
+void     plat_clear_map(uint8_t *map);
+
 /* Clear the 3D view: h1 rows of colour c1, then h2 rows of c2. May return
  * before it is done (Jaguar: the Blitter, while the GPU raycasts); drawing
  * into the view (plat_draw_*, plat_gpu_sync) waits for it. */

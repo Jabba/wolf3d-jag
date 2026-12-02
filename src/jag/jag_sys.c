@@ -333,9 +333,24 @@ void jag_blit_copy_screen(void *dst, const void *src)
 
 /* Fill a rectangle with one colour (pattern fill, phrase mode). dst must be
  * 8-byte aligned, w a multiple of 8, lines 320 pixels apart. */
+static void blit_fill_start_w(void *dst, int w, int h, uint8_t color, uint32_t wid);
+
 static void blit_fill_start(void *dst, int w, int h, uint8_t color)
 {
-    const uint32_t flags = BLIT_PITCH1 | BLIT_PIXEL8 | BLIT_WID320 | BLIT_XADDPHR;
+    blit_fill_start_w(dst, w, h, color, BLIT_WID320);
+}
+
+/* Clear 64 x 64 bytes (8-byte aligned), e.g. the visibility map. */
+void jag_blit_clear_map(void *dst)
+{
+    jag_blit_wait();
+    blit_fill_start_w(dst, 64, 64, 0, BLIT_WID64);
+    jag_blit_wait();
+}
+
+static void blit_fill_start_w(void *dst, int w, int h, uint8_t color, uint32_t wid)
+{
+    const uint32_t flags = BLIT_PITCH1 | BLIT_PIXEL8 | wid | BLIT_XADDPHR;
     uint32_t c = color * 0x01010101u;
 
     A1_BASE = (uint32_t)dst;

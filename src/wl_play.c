@@ -38,7 +38,7 @@ boolean noclip, ammocheat;
 int godmode, singlestep, extravbls = 0;
 
 byte tilemap[MAPSIZE][MAPSIZE]; // wall values only
-byte spotvis[MAPSIZE][MAPSIZE];
+byte spotvis[MAPSIZE][MAPSIZE] __attribute__((aligned(8)));  // Blitter-cleared
 objtype *actorat[MAPSIZE][MAPSIZE];
 
 //
