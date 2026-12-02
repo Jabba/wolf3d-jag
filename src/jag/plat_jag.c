@@ -71,9 +71,15 @@ static int floor_loaded;
 
 static void gpu_overlay(const uint32_t *src, const uint32_t *end)
 {
+#ifdef JAG_OVERLAY_68K
     volatile uint32_t *dst = (volatile uint32_t *)ray_start;
     while (src < end)
         *dst++ = *src++;                /* GPU RAM needs 32-bit writes */
+#else
+    /* the Blitter copies while the 68000 goes on; GPU commands and the
+     * raycast wait for it (gpu_command, plat_raycast) */
+    jag_blit_copy_longs((volatile void *)ray_start, src, end - src);
+#endif
 }
 
 static void raycast_restore(void)
@@ -183,6 +189,9 @@ void plat_draw_shapes(const plat_shape_t *s, int n, const int32_t *wallheight,
     jag_mailbox.arg[5] = (uint32_t)wallheight;
     jag_mailbox.result = (uint32_t)viewwidth;   /* cmd 4 reads it as input */
     gpu_command(4, s, n, vbuf, pitch, viewheight);
+    /* the floor has run (cmd 4 is accepted after it): copy the raycast back
+     * now, while the GPU draws the shapes (their code lies below) */
+    raycast_restore();
 }
 
 void plat_clear_map(uint8_t *map)
@@ -243,7 +252,11 @@ void plat_raycast(plat_raycast_t *r)
     c.spotvis = vis; c.cols = cols; c.wallheight = wh;
     plat_raycast_c(&c);
 #endif
-    raycast_restore();                  /* the GPU may still draw sprites */
+    if (floor_loaded)
+    {
+        raycast_restore();              /* the GPU may still draw sprites */
+        jag_blit_wait();                /* the raycast code is back */
+    }
     while (jag_mailbox.cmd)             /* the GPU only: the Blitter may */
         ;                               /* still clear the view */
     __asm__ volatile ("" ::: "memory");

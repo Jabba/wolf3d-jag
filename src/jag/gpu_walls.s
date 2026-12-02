@@ -17,7 +17,7 @@
 
 	.68000
 	.data
-	.long
+	.phrase				; 8-byte aligned: the Blitter copies parts of it
 	.globl	gpu_walls
 	.globl	gpu_walls_end
 	.globl	gpu_floor
@@ -1837,7 +1837,7 @@ FL_UNIFORM	equ	14
 
 	.68000
 	.data
-	.long
+	.phrase				; 8-byte aligned (copied by the Blitter)
 gpu_floor:
 	.gpu
 	.org	ray_start

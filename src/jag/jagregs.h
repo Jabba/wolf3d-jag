@@ -56,7 +56,10 @@
 #define BLIT_PIXEL8  0x00000018
 #define BLIT_WID320  0x00004200
 #define BLIT_WID64   0x00003000
+#define BLIT_WID1024 0x00005000
 #define BLIT_XADDPHR 0x00000000
+#define BLIT_XADDPIX 0x00010000
+#define BLIT_PIXEL32 0x00000028
 
 /* INT1 bits: enables (low byte), clear pending (high byte) */
 #define C_VIDENA  0x0001

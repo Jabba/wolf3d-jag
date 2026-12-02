@@ -340,6 +340,31 @@ static void blit_fill_start(void *dst, int w, int h, uint8_t color)
     blit_fill_start_w(dst, w, h, color, BLIT_WID320);
 }
 
+/* Copy n longwords to GPU (or DSP) RAM, which takes 32-bit writes only: one
+ * row of 32-bit pixels. src and dst must have the same address modulo 8:
+ * the Blitter reads phrases, and a 4-byte offset shifts the copy by one
+ * longword. Returns at once; jag_blit_wait waits for it. */
+void jag_blit_copy_longs(volatile void *dst, const void *src, int n)
+{
+    if (((uint32_t)dst ^ (uint32_t)src) & 7)
+        jag_fatal("jag_blit_copy_longs: src and dst not phrase-aligned alike");
+    const uint32_t flags = BLIT_PITCH1 | BLIT_PIXEL32 | BLIT_WID1024 | BLIT_XADDPIX;
+
+    jag_blit_wait();
+    A1_BASE = (uint32_t)dst;
+    A1_FLAGS = flags;
+    A1_PIXEL = 0;
+    A1_STEP = 0;
+    A1_FSTEP = 0;
+    A1_FPIXEL = 0;
+    A2_BASE = (uint32_t)src;
+    A2_FLAGS = flags;
+    A2_PIXEL = 0;
+    A2_STEP = 0;
+    B_COUNT = (1u << 16) | (uint32_t)n;
+    B_CMD = BLIT_SRCEN | BLIT_LFU_S;
+}
+
 /* Clear 64 x 64 bytes (8-byte aligned), e.g. the visibility map. */
 void jag_blit_clear_map(void *dst)
 {

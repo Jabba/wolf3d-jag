@@ -62,6 +62,7 @@ void     jag_blit_fill2(void *dst1, int h1, uint8_t color1,
                         void *dst2, int h2, uint8_t color2, int w);
 void     jag_blit_poll(void);
 void     jag_blit_clear_map(void *dst);
+void     jag_blit_copy_longs(volatile void *dst, const void *src, int n);
 
 /* ---- debug console (text drawn into the framebuffer) ------------------- */
 
