@@ -115,6 +115,15 @@ void plat_set_palette(const wlcolor_t *pal)
 
 static uint8_t shown[W * H];
 
+uint8_t *plat_view_begin(const uint8_t *screen, int x, int y, int w, int h)
+{
+    (void) screen; (void) x; (void) y; (void) w; (void) h;
+    return NULL;
+}
+
+void plat_view_show(void) { }
+void plat_screen_lock(const uint8_t *p) { (void) p; }
+
 void plat_read_screen(uint8_t *pixels)
 {
     memcpy(pixels, shown, sizeof(shown));

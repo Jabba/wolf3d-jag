@@ -77,9 +77,16 @@ the ADPCM music, with linear interpolation from 7042 Hz and per-channel
 left/right volume. The 68000 controls it through tables in DSP RAM
 (`$F1BF00` channels, `$F1BF80` music).
 
-**Object Processor** shows one 320x200 8-bit bitmap with a 256-colour
-palette (CLUT); the game draws into a second buffer and swaps (double
-buffering). The VBL interrupt rewrites the object list every field.
+**Object Processor** shows 320x200 8-bit bitmaps with a 256-colour
+palette (CLUT), from three framebuffers (one shown, one waiting for the
+VBL, one being drawn: drawing never waits for the VBL). 2D screens are
+copied from the game's screen buffer into a framebuffer. During play the
+3D view is drawn straight into a framebuffer (`plat_view_begin` in
+`src/jag/plat_jag.c`) and the object list shows it with the screen buffer
+(border, status bar) around it in four strips, so there is no per-frame
+copy. When the game draws into the screen buffer between frames, the last
+view is copied into it first (`plat_screen_lock`). The VBL interrupt
+rewrites the object list every field.
 
 **Jerry timer 1** gives the 70 Hz tic clock (NTSC and PAL values).
 

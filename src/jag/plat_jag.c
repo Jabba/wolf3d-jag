@@ -352,9 +352,58 @@ void plat_set_palette(const wlcolor_t *pal)
     jag_queue_clut(clut);
 }
 
+/* View mode: the newest 3D frame is in view_src; view_unsynced while the
+ * screen's view rectangle does not have it yet. */
+static const uint8_t *view_screen;
+static uint8_t *view_src;
+static int view_x, view_y, view_w, view_h, view_unsynced;
+
+uint8_t *plat_view_begin(const uint8_t *screen, int x, int y, int w, int h)
+{
+#ifdef JAG_NO_VIEWMODE
+    (void) screen; (void) x; (void) y; (void) w; (void) h;
+    return NULL;
+#else
+    if (((uintptr_t)screen & 7) || (x & 7) || (w & 7) || w <= 0 || h <= 0)
+        return NULL;
+    plat_gpu_sync();
+    view_screen = screen;
+    view_x = x;
+    view_y = y;
+    view_w = w;
+    view_h = h;
+    view_src = jag_backbuffer();
+    view_unsynced = 1;
+    return view_src;
+#endif
+}
+
+void plat_view_show(void)
+{
+    plat_gpu_sync();
+    jag_flip_view(view_screen, view_x, view_y, view_w, view_h);
+}
+
+static void view_sync(const uint8_t *p)
+{
+    if (view_unsynced && p == view_screen)
+    {
+        unsigned ofs = view_y * JAG_SCREENW + view_x;
+        plat_gpu_sync();
+        jag_blit_copy_rect((uint8_t *)view_screen + ofs, view_src + ofs, view_w, view_h);
+        view_unsynced = 0;
+    }
+}
+
+void plat_screen_lock(const uint8_t *p)
+{
+    view_sync(p);
+}
+
 void plat_present(const uint8_t *pixels)
 {
     plat_gpu_sync();
+    view_sync(pixels);
     uint8_t *back = jag_backbuffer();
 #ifdef JAG_NO_BLITTER
     memcpy(back, pixels, JAG_SCREENW * JAG_SCREENH);
@@ -370,8 +419,18 @@ void plat_present(const uint8_t *pixels)
 void plat_read_screen(uint8_t *pixels)
 {
     plat_gpu_sync();
-    jag_backbuffer();                   /* waits for a pending flip */
-    memcpy(pixels, jag_framebuffer(), JAG_SCREENW * JAG_SCREENH);
+    jag_wait_flip();
+    int x, y, w, h;
+    const uint8_t *screen = jag_shown_view(&x, &y, &w, &h);
+    if (screen)
+    {
+        const uint8_t *fb = jag_framebuffer();
+        memcpy(pixels, screen, JAG_SCREENW * JAG_SCREENH);
+        for (int i = y; i < y + h; i++)
+            memcpy(pixels + i * JAG_SCREENW + x, fb + i * JAG_SCREENW + x, w);
+    }
+    else
+        memcpy(pixels, jag_framebuffer(), JAG_SCREENW * JAG_SCREENH);
 }
 
 /* ---- time ----------------------------------------------------------------- */

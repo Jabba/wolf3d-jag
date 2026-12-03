@@ -60,7 +60,12 @@ void       VL_Present       (const byte *pixels);
 extern byte vl_shown[PLAT_SCREENWIDTH * PLAT_SCREENHEIGHT];
 
 // waits for asynchronous (GPU) drawing first: the caller may touch the view
-static inline byte *VL_LockSurface(surface_t *surface) { plat_gpu_sync(); return surface->pixels; }
+static inline byte *VL_LockSurface(surface_t *surface)
+{
+    plat_gpu_sync();
+    plat_screen_lock(surface->pixels);
+    return surface->pixels;
+}
 
 // set by ThreeDRefresh when the frame it drew is to be shown at the start of
 // the next one (the Jaguar GPU finishes it meanwhile); cleared by VL_Flip

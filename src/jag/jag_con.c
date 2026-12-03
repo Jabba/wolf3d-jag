@@ -28,6 +28,7 @@ void jag_con_clear(uint8_t bg)
 {
     for (int i = 0; i < 16; i++)
         jag_set_clut(i, con_palette[i]);
+    jag_video_full();
     memset(jag_framebuffer(), bg, JAG_SCREENW * JAG_SCREENH);
     con_col = con_row = 0;
 }

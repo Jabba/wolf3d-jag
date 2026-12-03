@@ -108,6 +108,15 @@ static void write_shot(const char *file, const uint8_t *pixels)
     fclose(f);
 }
 
+uint8_t *plat_view_begin(const uint8_t *screen, int x, int y, int w, int h)
+{
+    (void) screen; (void) x; (void) y; (void) w; (void) h;
+    return NULL;
+}
+
+void plat_view_show(void) { }
+void plat_screen_lock(const uint8_t *p) { (void) p; }
+
 void plat_read_screen(uint8_t *pixels)
 {
     memcpy(pixels, shown, sizeof(shown));

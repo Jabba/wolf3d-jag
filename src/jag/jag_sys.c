@@ -14,10 +14,17 @@ static int pal;
 
 /* ---- framebuffer and Object Processor list ----------------------------- */
 
-/* Two framebuffers: one displayed, one to draw into; flipped at VBL. */
-static uint8_t  framebuffers[2][JAG_SCREENW * JAG_SCREENH] __attribute__((aligned(16)));
+/* Three framebuffers: one displayed, one waiting for the next VBL, one to
+ * draw into (so drawing never waits for the VBL). */
+#define NUM_FB 3
+static uint8_t  framebuffers[NUM_FB][JAG_SCREENW * JAG_SCREENH] __attribute__((aligned(16)));
 static volatile int displayed;              /* index of the shown buffer */
 static volatile int flip_pending;
+static volatile int flip_index;             /* the buffer to show next */
+static int back = 1;                        /* the buffer to draw into */
+/* View mode (jag_flip_view): the OP shows the game's screen buffer and, over
+ * it, the 3D view rectangle from the framebuffer; else the framebuffer. */
+static struct { const uint8_t *screen; int x, y, w, h; } view_next, view_shown;
 static volatile int clut_pending;
 static uint16_t clut_queue[256];
 static int bitmap_ypos;
@@ -25,7 +32,7 @@ static int bitmap_ypos;
 /* The OP writes into the list while displaying it, so the live list is
  * rebuilt from a template on every VBL. Objects are phrase (8-byte)
  * aligned; the bitmap object comes first. */
-#define OPLIST_LONGS 6          /* bitmap (2 phrases) + stop (1 phrase) */
+#define OPLIST_LONGS 22         /* 5 bitmaps (2 phrases each) + stop */
 static uint32_t oplist[OPLIST_LONGS] __attribute__((aligned(32)));
 static uint32_t optemplate[OPLIST_LONGS];
 
@@ -49,6 +56,46 @@ static void make_stop(uint32_t *o)
 {
     o[0] = 0;
     o[1] = 4;                   /* type 4 = stop */
+}
+
+/* The list for the shown buffer: one full-screen bitmap, or in view mode
+ * the view rectangle of the framebuffer and the screen buffer around it
+ * (top, left, right, bottom: no pixel is fetched twice), then the stop
+ * object. */
+static void make_oplist(void)
+{
+    uint32_t *o = optemplate;
+
+    if (view_shown.screen)
+    {
+        const uint8_t *sc = view_shown.screen;
+        int x = view_shown.x, y = view_shown.y, w = view_shown.w, h = view_shown.h;
+        int r = x + w;
+        struct { const uint8_t *d; int x, y, w, h; } part[5] = {
+            { framebuffers[displayed] + y * JAG_SCREENW + x, x, y, w, h },
+            { sc, 0, 0, JAG_SCREENW, y },
+            { sc + y * JAG_SCREENW, 0, y, x, h },
+            { sc + y * JAG_SCREENW + r, r, y, JAG_SCREENW - r, h },
+            { sc + (y + h) * JAG_SCREENW, 0, y + h, JAG_SCREENW, JAG_SCREENH - y - h },
+        };
+        for (int i = 0; i < 5; i++)
+            if (part[i].w > 0 && part[i].h > 0)
+            {
+                make_bitmap(o, part[i].d, &oplist[o - optemplate + 4],
+                            part[i].x, bitmap_ypos + part[i].y * 2, part[i].h,
+                            3, JAG_SCREENW / 8, part[i].w / 8);
+                o += 4;
+            }
+    }
+    else
+    {
+        make_bitmap(o, framebuffers[displayed], &oplist[4],
+                    0, bitmap_ypos, JAG_SCREENH, 3, JAG_SCREENW / 8, JAG_SCREENW / 8);
+        o += 4;
+    }
+    make_stop(o);               /* right after the last bitmap */
+    for (o += 2; o < &optemplate[OPLIST_LONGS]; )
+        *o++ = 0;
 }
 
 /* ---- interrupts --------------------------------------------------------- */
@@ -77,9 +124,9 @@ void jag_irq(void)
     {
         if (flip_pending)
         {
-            displayed ^= 1;
-            make_bitmap(&optemplate[0], framebuffers[displayed], &oplist[4],
-                        0, bitmap_ypos, JAG_SCREENH, 3, JAG_SCREENW / 8, JAG_SCREENW / 8);
+            displayed = flip_index;
+            view_shown = view_next;
+            make_oplist();
             flip_pending = 0;
         }
         for (int i = 0; i < OPLIST_LONGS; i++)
@@ -187,9 +234,7 @@ static void video_init(void)
 
     displayed = 0;
     bitmap_ypos = vdb;
-    make_bitmap(&optemplate[0], framebuffers[0], &oplist[4],
-                0, vdb, JAG_SCREENH, 3 /* 8 bpp */, JAG_SCREENW / 8, JAG_SCREENW / 8);
-    make_stop(&optemplate[4]);
+    make_oplist();
     for (int i = 0; i < OPLIST_LONGS; i++)
         oplist[i] = optemplate[i];
 
@@ -254,16 +299,65 @@ uint8_t *jag_framebuffer(void)
     return framebuffers[displayed];
 }
 
+/* Neither shown nor waiting to be shown; the same until the next flip. */
 uint8_t *jag_backbuffer(void)
 {
-    while (flip_pending)            /* the old front buffer is still shown */
+    return framebuffers[back];
+}
+
+void jag_wait_flip(void)
+{
+    while (flip_pending)
         ;
-    return framebuffers[displayed ^ 1];
+}
+
+static void flip_start(void)
+{
+    jag_wait_flip();                /* at most one flip per VBL */
+    flip_index = back;
+    flip_pending = 1;
+    back = (back + 1) % NUM_FB;
+    if (back == displayed)
+        back = (back + 1) % NUM_FB;
 }
 
 void jag_flip(void)
 {
-    flip_pending = 1;
+    jag_wait_flip();
+    view_next.screen = NULL;
+    flip_start();
+}
+
+/* Show screen (8-byte aligned, shown directly: later changes appear at
+ * once) with the back buffer's rectangle x, y, w, h over it (x and w
+ * multiples of 8) from the next VBL on. */
+void jag_flip_view(const uint8_t *screen, int x, int y, int w, int h)
+{
+    jag_wait_flip();
+    view_next.screen = screen;
+    view_next.x = x;
+    view_next.y = y;
+    view_next.w = w;
+    view_next.h = h;
+    flip_start();
+}
+
+/* The view rectangle being shown (NULL screen: none). */
+const uint8_t *jag_shown_view(int *x, int *y, int *w, int *h)
+{
+    *x = view_shown.x;
+    *y = view_shown.y;
+    *w = view_shown.w;
+    *h = view_shown.h;
+    return view_shown.screen;
+}
+
+/* Back to one full-screen bitmap at once (crash screen, console). */
+void jag_video_full(void)
+{
+    flip_pending = 0;
+    view_shown.screen = NULL;
+    make_oplist();
 }
 
 void jag_set_clut(int index, uint16_t rgb16)
@@ -307,6 +401,29 @@ void jag_blit_wait(void)
             return;
         jag_blit_poll();
     }
+}
+
+/* Copy a w x h rectangle between 320-pixel-wide images (both 8-byte
+ * aligned, w a multiple of 8) in phrase mode; returns when done. */
+void jag_blit_copy_rect(void *dst, const void *src, int w, int h)
+{
+    const uint32_t flags = BLIT_PITCH1 | BLIT_PIXEL8 | BLIT_WID320 | BLIT_XADDPHR;
+    const uint32_t step = (1u << 16) | ((uint32_t)(-w) & 0xffff);
+
+    jag_blit_wait();
+    A1_BASE = (uint32_t)dst;
+    A1_FLAGS = flags;
+    A1_PIXEL = 0;
+    A1_STEP = step;
+    A1_FSTEP = 0;
+    A1_FPIXEL = 0;
+    A2_BASE = (uint32_t)src;
+    A2_FLAGS = flags;
+    A2_PIXEL = 0;
+    A2_STEP = step;
+    B_COUNT = ((uint32_t)h << 16) | (uint32_t)w;
+    B_CMD = BLIT_SRCEN | BLIT_UPDA1 | BLIT_UPDA2 | BLIT_LFU_S;
+    jag_blit_wait();
 }
 
 /* Copy a 320x200 8bpp image (both 8-byte aligned) in phrase mode. */

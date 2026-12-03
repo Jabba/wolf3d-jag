@@ -288,6 +288,7 @@ enum { PR_CLEAR, PR_WALLS, PR_SPRITES, PR_WEAPON, PR_FLIP, PR_TOTAL, PR_POSTS, P
        PR_VIS, PR_SETUP, PR_RAY, PR_FLOOR, PR_LOGIC, PR_NUM };
 static uint32_t prof_end;
 static uint32_t prof_acc[PR_NUM], prof_avg[PR_NUM], prof_t, prof_frame;
+uint32_t prof_frames, prof_time;   // frames drawn (read by emulator scripts)
 static int prof_n;
 #define PROF_START()  (prof_t = plat_prof_us())
 #define PROF_MARK(s)  do { uint32_t t_ = plat_prof_us(); prof_acc[s] += t_ - prof_t; prof_t = t_; } while (0)
@@ -1695,16 +1696,23 @@ void CalcViewVariables()
 */
 
 
+// the frame waiting to be shown (vl_flippending) was drawn into a
+// plat_view_begin buffer: plat_view_show shows it
+static byte *viewpending;
+
 void    ThreeDRefresh (void)
 {
+    byte *screen, *target;
 #ifdef WOLF_PROFILE
     uint32_t frame_start = plat_prof_us();
     if (prof_frame)
     {
         prof_acc[PR_TOTAL] += frame_start - prof_frame;
+        prof_time += frame_start - prof_frame;
         prof_acc[PR_LOGIC] += frame_start - prof_end;
     }
     prof_frame = frame_start;
+    prof_frames++;
     PROF_START();
 #endif
 //
@@ -1718,19 +1726,37 @@ void    ThreeDRefresh (void)
         PROF_MARK(PR_GPUWAIT);
         {
             uint32_t t0 = plat_prof_us();
+            screen = screenBuffer->pixels;
+            if (viewpending)
+                screenBuffer->pixels = viewpending;
             ProfileOverlay();
+            screenBuffer->pixels = screen;
             prof_frame += plat_prof_us() - t0;  // not part of the frame time
             PROF_START();
         }
 #endif
-        VL_Flip();
+        if (viewpending)
+        {
+            vl_flippending = false;
+            plat_view_show();
+        }
+        else
+            VL_Flip();
         PROF_MARK(PR_SHOW);
     }
+    viewpending = NULL;
 
     plat_clear_map(&spotvis[0][0]);
     spotvis[player->tilex][player->tiley] = 1;       // Detect all sprites over player fix
     PROF_MARK(PR_VIS);
 
+    // the 3D view (and what is drawn over it below) may go to a buffer of
+    // its own that the platform shows over the screen (Jaguar)
+    screen = screenBuffer->pixels;
+    target = fizzlein ? NULL : plat_view_begin(screen, viewscreenx, viewscreeny,
+                                               viewwidth, viewheight);
+    if (target)
+        screenBuffer->pixels = target;
     vbuf = VL_LockSurface(screenBuffer);
     if(vbuf == NULL) return;
 
@@ -1800,6 +1826,7 @@ void    ThreeDRefresh (void)
 
     VL_UnlockSurface(screenBuffer);
     vbuf = NULL;
+    screenBuffer->pixels = screen;
 
 //
 // show screen and time last cycle
@@ -1831,6 +1858,7 @@ void    ThreeDRefresh (void)
         // with the next tics and show this frame at the start of the next
         // ThreeDRefresh (or at any earlier VL_Flip).
         vl_flippending = true;
+        viewpending = target;
         PROF_MARK(PR_FLIP);
 #else
 #ifdef WOLF_PROFILE

@@ -41,6 +41,17 @@ void     plat_exit(int code, const char *msg) __attribute__((noreturn));
 void     plat_present(const uint8_t *pixels);
 /* Copy the image currently on display (as last passed to plat_present). */
 void     plat_read_screen(uint8_t *pixels);
+
+/* The 3D view straight to the display (Jaguar: a second Object Processor
+ * bitmap over the screen, no copy). plat_view_begin: a buffer laid out like
+ * the screen to draw the next 3D frame's rectangle x, y, w, h into, or NULL
+ * (then draw into the screen as usual). plat_view_show: show screen with
+ * that rectangle over it. plat_screen_lock: the game is about to use the
+ * buffer p (VL_LockSurface); if it is the screen, its view rectangle gets
+ * the newest 3D frame first. Host: NULL / nothing. */
+uint8_t *plat_view_begin(const uint8_t *screen, int x, int y, int w, int h);
+void     plat_view_show(void);
+void     plat_screen_lock(const uint8_t *p);
 /* Set all 256 palette entries; takes effect on the next plat_present(). */
 void     plat_set_palette(const wlcolor_t *pal);
 

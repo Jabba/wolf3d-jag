@@ -50,6 +50,11 @@ void     jag_pad_poll(void);        /* called from the VBL interrupt */
 uint8_t *jag_framebuffer(void);
 uint8_t *jag_backbuffer(void);
 void     jag_flip(void);
+void     jag_wait_flip(void);
+void     jag_flip_view(const uint8_t *screen, int x, int y, int w, int h);
+const uint8_t *jag_shown_view(int *x, int *y, int *w, int *h);
+void     jag_video_full(void);
+void     jag_blit_copy_rect(void *dst, const void *src, int w, int h);
 void     jag_queue_clut(const uint16_t *rgb16);
 void     jag_set_clut(int index, uint16_t rgb16);
 
