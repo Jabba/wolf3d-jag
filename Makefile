@@ -13,15 +13,16 @@ RMAC    := $(JAGTC)/bin/rmac
 # texture each per level from FLOORCEIL (LEVEL FLOOR CEILING per line).
 # Built in build/floors, so the plain build and its tests are untouched.
 FLOORS  ?=
-# FLOORHALF=1 (with FLOORS=1): floor/ceiling at half horizontal resolution
-# on the GPU fast path, built in build/floorhalf
-FLOORHALF ?=
+# FLOORHALF (with FLOORS=1): 1 (default) draws floor/ceiling at half
+# horizontal resolution on the GPU fast path; FLOORHALF=0 draws at full
+# resolution, built in build/floors-full
+FLOORHALF ?= 1
 ifeq ($(FLOORS),1)
 ifeq ($(FLOORHALF),1)
-BUILD   := build/floorhalf
+BUILD   := build/floors
 RMAC_EXTRA := -dFLOOR_HALF
 else
-BUILD   := build/floors
+BUILD   := build/floors-full
 endif
 FEATURE_CFLAGS := -DUSE_FLOORCEILINGTEX
 FLOORCEIL ?= $(abspath tools/mkpak/floorceil-wl1.txt)

@@ -1991,7 +1991,7 @@ fl_row:
 	add	r13,r11			; ~gv -= dv
 .endm
 
-; FLOOR_HALF (make FLOORHALF=1): half horizontal resolution, one texel for
+; FLOOR_HALF (default; make FLOORHALF=0 for full resolution): half horizontal resolution, one texel for
 ; every two pixels (the left one's), stepping 2 * du per sample.
 .macro FPIX2
 	move	r10,r17

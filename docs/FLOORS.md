@@ -107,12 +107,14 @@ The finer profile (2026-12-01) puts the GPU floor at about 40 ms per frame
 overlay in and the raycast back. What remains on the GPU is mostly the two
 texel reads per pixel from DRAM. Not yet tested on hardware.
 
-### Half resolution (`FLOORHALF=1`)
+### Half resolution (default)
 
-`make rom FLOORS=1 FLOORHALF=1 ...` (built in `build/floorhalf`) draws the
-fast path at half horizontal resolution: one texel for every two pixels.
-At the Jaguar's resolution the difference is hard to see. Same demo frame in
-JagMCP: 105 ms instead of 132 ms (the wait for the floor drops from 47 to
-29 ms). The general path (textures per tile) stays at full resolution.
-`JAG_FLOOR_CHECK` compares with the full-resolution C version, so it does
-not apply to this build.
+`FLOORS=1` draws the fast path at half horizontal resolution: one texel for
+every two pixels. At the Jaguar's resolution the difference is hard to see
+(checked on hardware). Same demo frame in JagMCP: 105 ms instead of 132 ms
+(the wait for the floor drops from 47 to 29 ms). The general path (textures
+per tile) stays at full resolution.
+
+`FLOORHALF=0` builds the full-resolution version in `build/floors-full`.
+`JAG_FLOOR_CHECK` compares with the full-resolution C version, so use it
+with `FLOORHALF=0`.
