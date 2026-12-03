@@ -13,8 +13,16 @@ RMAC    := $(JAGTC)/bin/rmac
 # texture each per level from FLOORCEIL (LEVEL FLOOR CEILING per line).
 # Built in build/floors, so the plain build and its tests are untouched.
 FLOORS  ?=
+# FLOORHALF=1 (with FLOORS=1): floor/ceiling at half horizontal resolution
+# on the GPU fast path, built in build/floorhalf
+FLOORHALF ?=
 ifeq ($(FLOORS),1)
+ifeq ($(FLOORHALF),1)
+BUILD   := build/floorhalf
+RMAC_EXTRA := -dFLOOR_HALF
+else
 BUILD   := build/floors
+endif
 FEATURE_CFLAGS := -DUSE_FLOORCEILINGTEX
 FLOORCEIL ?= $(abspath tools/mkpak/floorceil-wl1.txt)
 # IMPORT_WALLS: wall textures from other data, VSWAP:FROM=TO ... (into empty
@@ -225,7 +233,7 @@ $(BUILD)/jag/%.o: src/jag/%.c
 
 $(BUILD)/jag/%.o: src/jag/%.s
 	@mkdir -p $(dir $@)
-	$(RMAC) -fe $< -o $@ >/dev/null
+	$(RMAC) -fe $(RMAC_EXTRA) $< -o $@ >/dev/null
 
 $(BUILD)/hello.elf: $(BUILD)/jag/crt0.o $(BUILD)/jag/hello/hello.o \
                     $(BUILD)/jag/hello/hello_gpu.o src/jag/rom.ld

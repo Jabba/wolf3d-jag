@@ -1991,6 +1991,35 @@ fl_row:
 	add	r13,r11			; ~gv -= dv
 .endm
 
+; FLOOR_HALF (make FLOORHALF=1): half horizontal resolution, one texel for
+; every two pixels (the left one's), stepping 2 * du per sample.
+.macro FPIX2
+	move	r10,r17
+	shrq	#4,r17
+	and	r20,r17			; u << 6
+	move	r11,r18
+	shlq	#16,r18
+	shrq	#26,r18			; 63 - v
+	or	r18,r17			; texoffs
+	move	r26,r18
+	add	r17,r18
+	loadb	(r18),r18		; ceiling texel
+	add	r28,r17
+	loadb	(r17),r17		; floor texel
+	move	r18,r19
+	shlq	#8,r19
+	or	r19,r18			; doubled
+	move	r17,r19
+	shlq	#8,r19
+	or	r19,r17
+	shlq	#16,r2
+	or	r18,r2
+	shlq	#16,r3
+	or	r17,r3
+	add	r12,r10			; gu += 2 du
+	add	r13,r11			; ~gv -= 2 dv
+.endm
+
 fl_fast:
 	not	r11
 	neg	r13
@@ -1999,11 +2028,19 @@ fl_fast:
 	move	r5,r24
 	shrq	#2,r14			; groups of four pixels
 	movei	#fl_fpix,r31
+.if ^^defined FLOOR_HALF
+	shlq	#1,r12
+	shlq	#1,r13
+fl_fpix:
+	FPIX2
+	FPIX2
+.else
 fl_fpix:
 	FPIX
 	FPIX
 	FPIX
 	FPIX
+.endif
 	store	r2,(r23)
 	addq	#4,r23
 	store	r3,(r24)
