@@ -50,6 +50,7 @@ void     plat_read_screen(uint8_t *pixels);
  * buffer p (VL_LockSurface); if it is the screen, its view rectangle gets
  * the newest 3D frame first. Host: NULL / nothing. */
 uint8_t *plat_view_begin(const uint8_t *screen, int x, int y, int w, int h);
+void     plat_view_end(void);       /* the frame begun is complete */
 void     plat_view_show(void);
 void     plat_screen_lock(const uint8_t *p);
 /* Set all 256 palette entries; takes effect on the next plat_present(). */

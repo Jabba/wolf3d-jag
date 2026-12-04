@@ -41,8 +41,7 @@ static void gpu_command(uint32_t cmd, const void *table, int n, uint8_t *vbuf,
                         int pitch, int viewheight)
 {
     jag_blit_wait();                    /* the view is cleared first */
-    while (jag_mailbox.cmd)             /* previous command still running */
-        ;
+    jag_gpu_wait(&jag_mailbox.cmd);     /* previous command still running */
     jag_mailbox.arg[0] = (uint32_t)table;
     jag_mailbox.arg[1] = (uint32_t)n;
     jag_mailbox.arg[2] = (uint32_t)vbuf;
@@ -55,8 +54,7 @@ static void gpu_command(uint32_t cmd, const void *table, int n, uint8_t *vbuf,
 void plat_gpu_sync(void)
 {
     jag_blit_wait();                    /* a view clear (plat_clear_view) */
-    while (jag_mailbox.cmd)
-        ;
+    jag_gpu_wait(&jag_mailbox.cmd);
     __asm__ volatile ("" ::: "memory");
 }
 
@@ -184,8 +182,7 @@ void plat_draw_shapes(const plat_shape_t *s, int n, const int32_t *wallheight,
 {
     if (n <= 0)
         return;
-    while (jag_mailbox.cmd)
-        ;
+    jag_gpu_wait(&jag_mailbox.cmd);
     jag_mailbox.arg[5] = (uint32_t)wallheight;
     jag_mailbox.result = (uint32_t)viewwidth;   /* cmd 4 reads it as input */
     gpu_command(4, s, n, vbuf, pitch, viewheight);
@@ -257,14 +254,15 @@ void plat_raycast(plat_raycast_t *r)
         raycast_restore();              /* the GPU may still draw sprites */
         jag_blit_wait();                /* the raycast code is back */
     }
-    while (jag_mailbox.cmd)             /* the GPU only: the Blitter may */
-        ;                               /* still clear the view */
+    jag_gpu_wait(&jag_mailbox.cmd);     /* the GPU only: the Blitter may
+                                           still clear the view */
     __asm__ volatile ("" ::: "memory");
     jag_mailbox.arg[0] = (uint32_t)r;
     __asm__ volatile ("" ::: "memory");
     jag_mailbox.cmd = 3;
-    while (jag_mailbox.cmd)
-        jag_blit_poll();                /* the view clear runs meanwhile */
+    while (jag_mailbox.cmd && jag_blit_poll())
+        ;                               /* the view clear runs meanwhile */
+    jag_gpu_wait(&jag_mailbox.cmd);
     __asm__ volatile ("" ::: "memory");
 #ifdef JAG_RAYCAST_CHECK
     {
@@ -352,11 +350,13 @@ void plat_set_palette(const wlcolor_t *pal)
     jag_queue_clut(clut);
 }
 
-/* View mode: the newest 3D frame is in view_src; view_unsynced while the
- * screen's view rectangle does not have it yet. */
+/* View mode: the newest complete 3D frame is in view_src; view_unsynced
+ * while the screen's view rectangle does not have it yet. The frame being
+ * drawn (plat_view_begin .. plat_view_end) is in view_draw. */
 static const uint8_t *view_screen;
 static uint8_t *view_src;
 static int view_x, view_y, view_w, view_h, view_unsynced;
+static struct { const uint8_t *screen; uint8_t *buf; int x, y, w, h; } view_draw;
 
 uint8_t *plat_view_begin(const uint8_t *screen, int x, int y, int w, int h)
 {
@@ -367,15 +367,25 @@ uint8_t *plat_view_begin(const uint8_t *screen, int x, int y, int w, int h)
     if (((uintptr_t)screen & 7) || (x & 7) || (w & 7) || w <= 0 || h <= 0)
         return NULL;
     plat_gpu_sync();
-    view_screen = screen;
-    view_x = x;
-    view_y = y;
-    view_w = w;
-    view_h = h;
-    view_src = jag_backbuffer();
-    view_unsynced = 1;
-    return view_src;
+    view_draw.screen = screen;
+    view_draw.x = x;
+    view_draw.y = y;
+    view_draw.w = w;
+    view_draw.h = h;
+    view_draw.buf = jag_backbuffer();
+    return view_draw.buf;
 #endif
+}
+
+void plat_view_end(void)
+{
+    view_screen = view_draw.screen;
+    view_x = view_draw.x;
+    view_y = view_draw.y;
+    view_w = view_draw.w;
+    view_h = view_draw.h;
+    view_src = view_draw.buf;
+    view_unsynced = 1;
 }
 
 void plat_view_show(void)

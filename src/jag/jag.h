@@ -50,6 +50,7 @@ void     jag_pad_poll(void);        /* called from the VBL interrupt */
 uint8_t *jag_framebuffer(void);
 uint8_t *jag_backbuffer(void);
 void     jag_flip(void);
+void     jag_gpu_wait(volatile uint32_t *busy);
 void     jag_wait_flip(void);
 void     jag_flip_view(const uint8_t *screen, int x, int y, int w, int h);
 const uint8_t *jag_shown_view(int *x, int *y, int *w, int *h);
@@ -65,7 +66,7 @@ void     jag_blit_wait(void);
 void     jag_blit_fill(void *dst, int w, int h, uint8_t color);
 void     jag_blit_fill2(void *dst1, int h1, uint8_t color1,
                         void *dst2, int h2, uint8_t color2, int w);
-void     jag_blit_poll(void);
+int      jag_blit_poll(void);
 void     jag_blit_clear_map(void *dst);
 void     jag_blit_copy_longs(volatile void *dst, const void *src, int n);
 

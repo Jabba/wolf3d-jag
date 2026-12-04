@@ -114,6 +114,7 @@ uint8_t *plat_view_begin(const uint8_t *screen, int x, int y, int w, int h)
     return NULL;
 }
 
+void plat_view_end(void) { }
 void plat_view_show(void) { }
 void plat_screen_lock(const uint8_t *p) { (void) p; }
 

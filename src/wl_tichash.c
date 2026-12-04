@@ -156,8 +156,8 @@ void TicHash_Frame(void)
     if (checkview)
 #endif
     {
-        plat_gpu_sync();
-        const byte *p = screenBuffer->pixels;
+        // (locking also gives the screen the newest 3D view, see plat.h)
+        const byte *p = VL_LockSurface(screenBuffer);
         for (int i = 0; i < screenWidth * screenHeight; i++)
             viewhash = fnv_mul(viewhash ^ p[i]);
     }

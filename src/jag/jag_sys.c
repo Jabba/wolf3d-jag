@@ -120,6 +120,8 @@ void jag_irq(void)
         pending |= C_JERENA;
     }
 
+    /* C_GPUENA: the GPU went idle (gpu_walls.s, wait). Nothing to do: it
+     * wakes the 68000 from STOP in jag_gpu_wait. */
     if (pending & C_VIDENA)
     {
         if (flip_pending)
@@ -288,7 +290,7 @@ void jag_init(void)
     video_init();
     timer_init();
 
-    int1_enabled = C_VIDENA | C_JERENA;
+    int1_enabled = C_VIDENA | C_JERENA | C_GPUENA;
     INT1 = int1_enabled | C_VIDCLR | C_JERCLR;
     INT2 = 0;
     __asm__ volatile ("move.w #0x2000,%%sr" ::: "cc");   /* enable interrupts */
@@ -372,6 +374,29 @@ void jag_queue_clut(const uint16_t *rgb16)
     clut_pending = 1;
 }
 
+/* Wait until *busy is 0, which the GPU clears before it raises its CPU
+ * interrupt: sleep with STOP instead of polling (the loop would fetch from
+ * the cartridge and read DRAM, taking the bus from the GPU and the
+ * Blitter). Interrupts are masked between the test and STOP, so the
+ * interrupt cannot slip in between; any interrupt (VBL, timer) also wakes
+ * it and it tests again. */
+void jag_gpu_wait(volatile uint32_t *busy)
+{
+#ifdef JAG_GPU_POLL
+    while (*busy)
+        ;
+#else
+    for (;;)
+    {
+        __asm__ volatile ("move.w #0x2700,%%sr" ::: "cc", "memory");
+        if (!*busy)
+            break;
+        __asm__ volatile ("stop #0x2000" ::: "cc", "memory");
+    }
+    __asm__ volatile ("move.w #0x2000,%%sr" ::: "cc", "memory");
+#endif
+}
+
 /* ---- Blitter --------------------------------------------------------------- */
 
 /* A second fill waiting for the Blitter (jag_blit_fill2) */
@@ -380,14 +405,16 @@ static volatile int blit_pending;
 
 static void blit_fill_start(void *dst, int w, int h, uint8_t color);
 
-/* Start the pending fill if the Blitter is idle (call while waiting). */
-void jag_blit_poll(void)
+/* Start the pending fill if the Blitter is idle (call while waiting).
+ * Returns whether a fill is still pending. */
+int jag_blit_poll(void)
 {
     if (blit_pending && (B_CMD & 1))
     {
         blit_pending = 0;
         blit_fill_start(blit_next.dst, blit_next.w, blit_next.h, blit_next.color);
     }
+    return blit_pending;
 }
 
 /* Wait until the Blitter is idle, including a pending fill. */

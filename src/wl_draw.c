@@ -1751,13 +1751,13 @@ void    ThreeDRefresh (void)
     PROF_MARK(PR_VIS);
 
     // the 3D view (and what is drawn over it below) may go to a buffer of
-    // its own that the platform shows over the screen (Jaguar)
+    // its own that the platform shows over the screen (Jaguar). Only the 3D
+    // view: the status bar, which the game updates during the frame (items
+    // are picked up in DrawScaleds), stays in the screen buffer.
     screen = screenBuffer->pixels;
     target = fizzlein ? NULL : plat_view_begin(screen, viewscreenx, viewscreeny,
                                                viewwidth, viewheight);
-    if (target)
-        screenBuffer->pixels = target;
-    vbuf = VL_LockSurface(screenBuffer);
+    vbuf = target ? target : VL_LockSurface(screenBuffer);
     if(vbuf == NULL) return;
 
     vbuf += screenofs;
@@ -1811,6 +1811,8 @@ void    ThreeDRefresh (void)
 
     DrawPlayerWeapon ();    // draw player's hands
     FlushSprites ();
+    if (target)
+        screenBuffer->pixels = target;  // 2D drawing over the view below
     if (crosshair)
     {
         plat_gpu_sync();
@@ -1827,6 +1829,8 @@ void    ThreeDRefresh (void)
     VL_UnlockSurface(screenBuffer);
     vbuf = NULL;
     screenBuffer->pixels = screen;
+    if (target)
+        plat_view_end();
 
 //
 // show screen and time last cycle

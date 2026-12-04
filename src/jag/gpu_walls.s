@@ -55,10 +55,19 @@ gpu_start:
 	movei	#clip_done,r26
 	movei	#draw_done,r27
 
-wait:
+wait:					; idle: tell the 68000 (CPU interrupt,
+	movei	#$F02114,r1		; G_CTRL: GPUGO | CPUINT; it may sleep
+	moveq	#3,r0			; in plat_gpu_sync)
+	store	r0,(r1)
+wait_poll:
+	moveq	#31,r0			; pause between mailbox reads: keep
+wait_pause:				; the bus free for the 68000 and the
+	subq	#1,r0			; Blitter
+	jr	NE,wait_pause
+	nop
 	load	(r14),r0		; cmd
 	cmpq	#0,r0
-	jump	EQ,(r20)
+	jr	EQ,wait_poll
 	nop
 	load	(r14+1),r2		; table
 	load	(r14+2),r3		; count
