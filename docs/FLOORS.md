@@ -66,10 +66,12 @@ no per-pixel wall test.
 
 **GPU program.** GPU RAM was full, so the floor program (`gpu_floor` in
 `src/jag/gpu_walls.s`, GPU command 5) is an overlay: assembled at the
-address of the raycast code, copied there by the 68000 after each raycast
-and replaced by the raycast again before the next frame (`plat_draw_floor`
-and `raycast_restore` in `src/jag/plat_jag.c`). Both copies run while the
-GPU draws walls or sprites, whose code lies below.
+address of the raycast code, copied there after each raycast and replaced
+by the raycast again before the next one (`plat_draw_floor` and
+`raycast_restore` in `src/jag/plat_jag.c`). The Blitter does both copies
+(about 1 KB each), so the 68000 does not wait for them. The floor is queued
+with the walls and sprites (see ARCHITECTURE.md, GPU command queue); the
+raycast code goes back once the GPU is idle, just before the next raycast.
 
 - **Fast path** (one texture pair for the whole level, `plat_floor_t.uniform`,
   found by the 68000 once per level): per pixel the texture offset from
@@ -102,10 +104,30 @@ JagMCP, `WOLF_PROFILE`, the same demo, frame time in ms:
 | first GPU version | 172-206 |
 | order + fast path | 138-151 |
 
-The finer profile (2026-12-01) puts the GPU floor at about 40 ms per frame
+The finer profile (2026-12-01) put the GPU floor at about 40 ms per frame
 (the walls wait for it), plus about 4 ms on the 68000 for copying the
-overlay in and the raycast back. What remains on the GPU is mostly the two
-texel reads per pixel from DRAM. Not yet tested on hardware.
+overlay in and the raycast back (now done by the Blitter, -10 ms).
+What remains on the GPU is mostly the two texel reads per pixel from DRAM.
+
+Later work on the whole frame (JagMCP, average over the same stretch of the
+demos, `prof_time` / `prof_frames`, ms per frame with floors):
+
+| change | frame |
+|---|---|
+| half resolution (below) | about -27 |
+| 3D view shown straight from a framebuffer | about -2 |
+| 68000 sleeps (STOP) while the GPU works | 177 -> 130 |
+| status bar copied by rows | 103.1 -> 99.4 |
+| GPU command queue (68000 overlaps the GPU) | 99.4 -> 96.4 |
+
+(The last two rows come from a newer, longer measuring window, so they do
+not continue the 130 directly.) The GPU is now the limit: a PC-sample
+profile (2026-12-04) shows the 68000 asleep about half of each frame,
+waiting for walls + floor (~26 ms), the raycast (~14 ms) and the sprites
+(~10 ms). Next candidate: let the DSP draw part of the floor.
+
+Hardware: the floors, half resolution and the changes above were played
+on a real Jaguar (2026-12-03 to 2026-12-05).
 
 ### Half resolution (default)
 

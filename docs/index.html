@@ -253,8 +253,9 @@ svg .small { font-size: 11px; fill: var(--muted); }
 <tr><td>Walls</td><td>Draws the textured wall columns.</td><td><code>src/host/plat_walls.c</code></td></tr>
 <tr><td>Sprites</td><td>Draws the scaled sprites and the weapon, clipped against the walls.</td><td><code>src/host/plat_walls.c</code></td></tr>
 </table></div>
-<p>The 68000 builds the list of sprites to draw, hands it to the GPU through a mailbox in RAM, and then runs the <em>next</em> tic's game logic while the GPU is still drawing, so the two processors work in parallel. The Blitter clears the ceiling and floor and copies the finished frame; the Object Processor shows a 320&times;200 8-bit bitmap with the game's palette, swapping between two buffers.</p>
-<p>Result: from about 1.4 to about 30 frames per second at full view size. The GPU program fills 4056 of its 4092 usable bytes.</p>
+<p>The 68000 builds the list of sprites to draw and hands the work to the GPU through a mailbox in RAM. Only the raycast is waited for, because the game needs its results; the floor, walls and sprites go into a small <b>queue</b>, and each time the GPU finishes a command it raises an interrupt that starts the next one. Meanwhile the 68000 sets up the sprites and runs the <em>next</em> tic's game logic, so the two processors work in parallel. When the 68000 really has to wait, it stops with the <code>STOP</code> instruction until the GPU's interrupt arrives, instead of asking the mailbox over and over: that kept the memory bus busy and slowed the GPU and the Blitter down.</p>
+<p>The Blitter clears the ceiling and floor. The 3D view is drawn straight into one of three framebuffers, and the Object Processor shows it with the border and status bar around it, taken from the game's screen buffer, so no frame is ever copied and drawing never waits for the display.</p>
+<p>Result: from about 1.4 frames per second to about 30 in Virtual Jaguar at full view size. The gate-level emulator, which also models how the processors compete for memory, gives about 100&nbsp;ms per frame. The GPU program fills 4084 of its 4092 usable bytes.</p>
 <div class="note">Each GPU command has a C twin that the PC builds use, and the GPU output must equal it pixel for pixel. Because the raycast also sets the visibility marks the AI reads, a GPU rounding difference would show up as a demo going out of sync (<code>make jag-raycheck</code>, <code>make jag-demotest</code>).</div>
 
 <h2 id="dsp">Sound on the DSP</h2>
@@ -273,6 +274,7 @@ svg .small { font-size: 11px; fill: var(--muted); }
   <li>high-score names of up to 8 characters entered with the pad.</li>
 </ul>
 <p>Pad buttons are turned into the key events the game already understands, so the game's input code is barely touched.</p>
+<p>The 2D screens run on the 68000, which multiplies and divides only 16-bit numbers in hardware; every 32-bit multiply or divide in C becomes a slow library call. The PC code used them freely for every pixel and every palette colour, so a fade took 2&ndash;3 seconds and a full-screen picture about 4. Row pointers and a small table built by additions give exactly the same pixels and colours: a fade now takes about half a second.</p>
 
 <h2 id="verify">Proving nothing changed</h2>
 <p>The built-in demos are the main test. <code>src/wl_tichash.c</code> computes a checksum of the game state after every tic, and of the screen after every frame, and the tests compare them with reference values from the unchanged PC build:</p>
@@ -290,7 +292,7 @@ svg .small { font-size: 11px; fill: var(--muted); }
   <li><b>GPU:</b> its 4 KB were full, so the floor program is an overlay that the 68000 copies over the raycast code after each raycast, and back before the next. A fast loop for one texture pair per level needs about 19 instructions per pixel. The per-row divisions come from a table made by the 68000, because back-to-back GPU divisions gave slightly different results.</li>
   <li><b>Checks:</b> a test build compares every frame's GPU floor with the C version, pixel for pixel.</li>
 </ul>
-<p>Floors cost about 45&ndash;60&nbsp;ms per frame in the cycle-accurate emulator (a frame takes about 140 instead of 80&ndash;100&nbsp;ms), mainly the GPU&rsquo;s two texture reads per pixel; making that cheaper is the next work. Details in <a href="FLOORS.md">FLOORS.md</a>.</p>
+<p>By default the floor is drawn at <b>half horizontal resolution</b>, one texel for every two pixels: hard to see at the Jaguar&rsquo;s resolution, and it hides the blockiness of distant texels. With that, and the queue and framebuffer work above, a frame with floors takes about 96&nbsp;ms in the gate-level emulator, down from 177. The floors have been played on a real Jaguar. The GPU is now the limit; letting the DSP draw part of the floor is the next idea. Details in <a href="FLOORS.md">FLOORS.md</a>.</p>
 
 <h2 id="modding">What this means for mods</h2>
 <p>Since the engine reads all content from the asset pack, a mod is mostly new data: maps in <code>GAMEMAPS</code>, textures and sprites in <code>VSWAP</code>, pictures in <code>VGAGRAPH</code>, sounds in <code>AUDIOT</code>. <code>make rom</code> builds changed data (it warns that the version is unknown) as long as it keeps the shareware layout and the result fits in 6&nbsp;MB. A mod made entirely of new content contains nothing from id, so its cartridge image could be shared freely.</p>

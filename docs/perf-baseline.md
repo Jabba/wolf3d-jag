@@ -51,3 +51,34 @@ Jaguar (frame ms): 390 -> 92 (GPU raycast) -> 83 (unpacked structs) -> 66
 
 Still to do: confirm on BigPEmu/hardware (bus contention is approximate in
 emulators), PAL, frame pacing.
+
+## JagMCP, textured floors (2026-12-03 to 2026-12-05)
+
+JagMCP models the chips at the gate level, including bus contention, so
+its times are much higher than Virtual Jaguar's above and closer to the
+real console. Measured with a `WOLF_PROFILE` + `JAG_FASTSTART` build
+(`FLOORS=1`), reading `prof_time / prof_frames` over the same stretch of
+the demos (frames 1700 to 2900 after power-on). The built-in demos run at
+a fixed 4 tics per frame, so they never show more than 17.5 fps; normal
+play has no such cap.
+
+| step | ms / frame |
+|---|---|
+| 68000 polls the mailbox while the GPU works | 177 |
+| 68000 sleeps with `STOP` until the GPU-idle interrupt | 130 |
+| (same build, newer measuring window) | 103.1 |
+| status bar copied by rows instead of pixel by pixel | 99.4 |
+| GPU command queue: the 68000 overlaps floor, walls, sprites | 96.4 |
+
+Without floors, the `STOP` change took the frame from 142 to 99.5 ms.
+
+Where the 68000's time goes with floors (PC sampling, 2026-12-04, before
+the queue): about 51 ms per frame asleep waiting for the GPU (walls +
+floor 26, raycast 14, sprites 10), about 30 ms setting up the 3D view
+(sprite setup `DrawScaleds` 12), about 19 ms of game logic (status bar 4.7,
+actors 5, the rest spread thin). The GPU is now the limit.
+
+2D screens: the fades did 768 32-bit multiplies and divisions per step and
+took 2-3 s each; a full-screen picture took about 4 s to draw. Now a fade
+takes about 0.5 s and a whole screen change (fade out, draw, fade in)
+2-3 s instead of 6-8 s; power-on to the PG-13 screen 11 s -> 4.5 s.

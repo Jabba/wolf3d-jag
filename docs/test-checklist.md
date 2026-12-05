@@ -44,7 +44,8 @@ Record the emulator/hardware, date and build (git hash) for each pass.
 |---|---|
 | BigPEmu | menus, music, sound, Continue checked (2026-11-29/30) |
 | Virtual Jaguar | performance measurements (step 17) |
-| JagMCP (netlist-accurate) | demo sync: full pass 2026-11-30 (all 3740 frames); raycast, EEPROM, sound |
+| JagMCP (netlist-accurate) | demo sync: full pass 2026-11-30 (all 3740 frames); raycast, EEPROM, sound; frame profiles and PC sampling (2026-12) |
+| Real hardware (region not recorded) | branch `mod/floor-ceiling` played: floors, half resolution, HUD, menus and fades (2026-12-03..05); the full checklist is still to do |
 | Real hardware NTSC | not yet |
 | Real hardware PAL | not yet (also check game speed and frame rate) |
 | CRT TV (safe area) | not yet |

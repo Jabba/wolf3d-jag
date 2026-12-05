@@ -70,8 +70,24 @@ Jaguar Rx, "BPE" = BigPEmu. Register names as in Atari's `jaguar.inc`.
 - **Division:** two `div` instructions back to back (the second dividing
   the first's quotient) gave results off by one in JagMCP; the floor code
   avoids GPU divisions (`docs/FLOORS.md`).
-- GPU RAM is full (4068 of 4092 bytes): further GPU code is loaded as an
+- GPU RAM is full (4084 of 4092 bytes): further GPU code is loaded as an
   overlay over the raycast code (`gpu_floor`).
+- **GPU -> 68000 interrupt:** the GPU writes `G_CTRL` (`$F02114`) = 3
+  (GPUGO | CPUINT) to raise Tom's GPU interrupt (`C_GPUENA` in `INT1`).
+  The port does this when the GPU goes idle; the 68000 waits with
+  `move #$2700,sr` / test / `stop #$2000`, so the interrupt cannot slip in
+  between the test and the STOP. Polling a DRAM mailbox from the 68000
+  instead cost about 40 ms per frame of GPU and Blitter time in JagMCP
+  (bus traffic); the GPU also pauses between its own mailbox reads.
+
+## 68000
+
+- Only 16-bit `muls`/`mulu`/`divs`/`divu`: GCC turns 32-bit `*`, `/`, `%`
+  into library calls (hundreds of cycles). Cast to `uint16_t` where the
+  values fit, or use row pointers.
+- A store through `byte *` may alias any global: in pixel loops, copy
+  globals such as `curPitch` into locals, or GCC reloads them (and redoes
+  the multiply) for every pixel.
 
 ## JagMCP (netlist-level emulator)
 

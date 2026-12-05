@@ -131,6 +131,20 @@ S sprites (statics, actors), P weapon + posting shapes, T frame.
 - Measured: the GPU drawing walls slows the 68000 by ~3.5 ms per frame
   (bus contention) - fewer GPU byte writes would help both.
 
+**Second round (2026-12-03 to 2026-12-05, JagMCP, `FLOORS=1`; see
+`docs/perf-baseline.md`).**
+- 3D view drawn straight into one of three framebuffers and shown by the
+  Object Processor with the screen buffer around it (no per-frame copy,
+  drawing never waits for the VBL).
+- The GPU raises a CPU interrupt when it goes idle; the 68000 waits with
+  `STOP` instead of polling the bus: 177 -> 130 ms per frame (142 -> 99.5
+  without floors).
+- GPU command queue (`jag_gpu_post`): floor, walls and sprites are queued
+  and started from the GPU-idle interrupt; `VL_LockSurface` waits only when
+  the GPU draws into the locked buffer and the rectangle overlaps the view.
+  99.4 -> 96.4 ms. The 68000 now mostly waits at the start of a frame for
+  the previous one: the GPU is the limit.
+
 ## Plan D - render less (optional "performance" modes)
 
 **Idea.** Fewer pixels: a smaller default view size (already a menu
@@ -196,6 +210,14 @@ a larger share.
 928 -> 827 profile units (~11%) in Virtual Jaguar. Remaining big items:
 moving-pushwall frames still use the 68000 raycast (~1000 units).
 
+**Status (2026-12-04):** game logic profiled with PC sampling in JagMCP:
+about 19 ms per frame. The largest item, status bar redraws (4.7 ms, a
+32-bit multiply per pixel through aliasing), now copies rows: logic 21.0
+-> 17.1 ms. The rest (actors, pathing, doors, sound position) is spread
+over many small functions. The same fix pattern made the 2D screens fast:
+fades (table built by additions instead of 768 multiplies and divisions per
+step), full-screen pictures and menu text.
+
 **Risks.** Removing `PACKED` changes struct layouts: fine for game code,
 but check save games (step 16) and anything that writes structs raw.
 
@@ -210,6 +232,10 @@ take sprite transforms.
 **Risks.** The DSP is needed for sound mixing and music (steps 13-14) and
 has slower main-memory access. Probably better kept for audio; revisit if
 audio leaves enough DSP time.
+
+**Status (2026-12-04):** now the most promising next step. With floors the
+GPU is the limit (walls + floor ~26 ms per frame); the DSP could draw part
+of the floor rows between its sound interrupts.
 
 ---
 

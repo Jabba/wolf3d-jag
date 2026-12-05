@@ -75,9 +75,11 @@ In the menus: D-pad to move, A to select, C to go back.
 
 ## Status
 
-Episode 1 plays at about 30 frames per second at full view size in the
-emulators. Tested in BigPEmu, Virtual Jaguar and JagMCP; testing on real
-hardware is still to do, as are PAL timing and the full versions. See
+Episode 1 plays at about 30 frames per second at full view size in
+Virtual Jaguar; JagMCP, which models the chips at the gate level, gives
+about 100 ms per frame. Tested in BigPEmu, Virtual Jaguar and JagMCP; the
+textured-floors build (`FLOORS=1`) has been played on real hardware. Still
+to do: the full checklist on hardware, PAL timing and the full versions. See
 [docs/test-checklist.md](docs/test-checklist.md) for the test plan and
 [docs/plans/](docs/plans/README.md) for the development plan.
 

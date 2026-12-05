@@ -55,6 +55,16 @@ done on the PC:
 the wall and sprite tables for the GPU, then runs the next tic's game logic
 while the GPU draws.
 
+GPU commands go through a small queue (`jag_gpu_post` in
+`src/jag/jag_sys.c`): the raycast runs at once (the 68000 needs its
+results), the floor, walls and sprites are queued, and the GPU-idle
+interrupt starts the next one. When the GPU raises its CPU interrupt on
+going idle (`gpu_walls.s` writes `G_CTRL`), the 68000, if it has nothing
+else to do, waits with `STOP` instead of polling the mailbox, which would
+take the bus from the GPU and the Blitter (`jag_gpu_wait`,
+`jag_gpu_idle_wait`; `JAG_GPU_POLL` builds the old loop). Everything a
+queued command reads stays unchanged until the next `plat_gpu_sync`.
+
 **GPU (Tom, 26.6 MHz, 4 KB local RAM)** runs `src/jag/gpu_walls.s`, which
 waits for commands in a mailbox in DRAM (`jag_mailbox`, address at
 `$F03FFC`):
@@ -84,11 +94,29 @@ copied from the game's screen buffer into a framebuffer. During play the
 3D view is drawn straight into a framebuffer (`plat_view_begin` in
 `src/jag/plat_jag.c`) and the object list shows it with the screen buffer
 (border, status bar) around it in four strips, so there is no per-frame
-copy. When the game draws into the screen buffer between frames, the last
-view is copied into it first (`plat_screen_lock`). The VBL interrupt
-rewrites the object list every field.
+copy. When the game draws into the screen buffer between frames,
+`plat_screen_lock` (called by `VL_LockSurface` with the rectangle about to
+be drawn) waits for the GPU only if the GPU draws into that buffer, and
+copies the last view into the screen buffer only if the rectangle overlaps
+the view. So the status bar can change while the GPU draws. The VBL
+interrupt rewrites the object list every field.
 
 **Jerry timer 1** gives the 70 Hz tic clock (NTSC and PAL values).
+
+## 68000 code: what is slow
+
+The 68000 multiplies and divides only 16-bit numbers in hardware. GCC turns
+every 32-bit `*`, `/` and `%` into a library call (`__mulsi3`, `__divsi3`,
+`__udivsi3`), and an `int` index like `y * pitch` is 32-bit. Worse, a store
+through a `byte *` may alias any global, so in a pixel loop GCC reloads
+globals like `curPitch` and redoes the multiply for every pixel. The port
+fixes the hot ones with row pointers (`VL_PlanarToLinear`, the latch and
+font copies in `src/id_vl.c` and `src/id_vh.c`) and the fades with a table
+built by additions (`FadeTable`), all giving the same pixels and colours
+as before. For a profile, `WOLF_PROFILE` builds export `prof_frames`,
+`prof_time`, `prof_logic` and `prof_in3d` for emulator scripts, and
+`WOLF_PROFILE_QUIET` hides the overlay (PC sampling in JagMCP:
+`cpu.get_state` between short `emu.run_cycles` steps).
 
 ## Memory map
 
@@ -114,7 +142,9 @@ with the PC reference in `tests/`:
 - `make test`: all host checks (x86, big-endian m68k under QEMU, the asset
   pack only, the raycaster, the save-data format, the console menus).
 - `make jag-demotest`: the same demo check on the Jaguar itself (in JagMCP
-  it takes about half an hour of console time).
+  it takes about half an hour of console time, about 1.5 hours of host
+  time; the frame hash reads the screen through `VL_LockSurface`, so it
+  sees the 3D view drawn in its own framebuffer).
 
 See [test-checklist.md](test-checklist.md) for the manual checks.
 
