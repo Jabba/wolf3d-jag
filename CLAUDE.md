@@ -55,15 +55,16 @@ based on **Wolf4SDL**. Non-commercial hobby project.
   refused for now (WL6 needs ~9 MB; open item in the step file).
 - Step 20 is done: non-GPL files removed; the history was squashed into a
   single commit and pushed (2026-12-01).
-- Branch `mod/floor-ceiling` (local, not pushed): textured floor/ceiling
-  (`FLOORS=1`, GPU cmd 5 overlay, half horizontal resolution by default,
-  `docs/FLOORS.md`), played on hardware. Also on this branch (2026-12-03..05):
+- Textured floor/ceiling (developed on `mod/floor-ceiling`, merged into
+  `main` and pushed 2026-12-05): `FLOORS=1`, GPU cmd 5 overlay, half
+  horizontal resolution by default (`docs/FLOORS.md`), played on hardware.
+  Also merged with it (2026-12-03..05):
   3D view shown straight from one of three framebuffers, the 68000 waits
   with STOP on a GPU-idle interrupt, a GPU command queue, faster status
   bar, fades, full-screen pictures and menu text (numbers in
   `docs/perf-baseline.md`). JagMCP ~96 ms per frame with floors; the GPU is
   the limit, next idea: the DSP draws part of the floor. `make jag-demotest`
-  still to be rerun on this branch. The user's mod data (`Wolf3d_MOD/`,
+  still to be rerun on this code. The user's mod data (`Wolf3d_MOD/`,
   git-excluded) is only read, never committed. The death/level-start
   fizzle stays as upstream (user's decision).
 - **Next work:** make the repo public (user's decision), manual checklist
