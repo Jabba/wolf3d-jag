@@ -33,6 +33,19 @@ void VWB_DrawPropString(const char* string)
 		source = ((byte *)font)+font->location[ch];
 		while (width--)
 		{
+			if(scaleFactor == 1)
+			{
+				// wolf3d-jag: pointers instead of i*step and i*curPitch
+				// per pixel (byte stores may alias curPitch and fontcolor,
+				// so they were reloaded and multiplied every time)
+				const byte *s = source;
+				byte *d = dest, col = fontcolor;
+				unsigned pitch = curPitch;
+				for(i=0; i<height; i++, s += step, d += pitch)
+					if(*s)
+						*d = col;
+			}
+			else
 			for(i=0; i<height; i++)
 			{
 				if(source[i*step])

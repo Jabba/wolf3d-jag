@@ -1133,10 +1133,14 @@ void CA_CacheScreen (int chunk)
         const uint8_t *data = pak_grchunk(chunk, &size);
         if (!data || size < 64000)
             Quit("CA_CacheScreen: chunk %i missing from asset pack", chunk);
-        pic = (byte *) malloc(64000);
-        CHECKMALLOCRESULT(pic);
-        memcpy(pic, data, 64000);
-        goto draw;
+        // wolf3d-jag: drawn straight from the pack (no copy)
+        vbuf = VL_LockSurface(curSurface);
+        if(vbuf != NULL)
+        {
+            VL_PlanarToLinear(data, 320, 200, vbuf, curPitch);
+            VL_UnlockSurface(curSurface);
+        }
+        return;
     }
 
 //
@@ -1171,9 +1175,13 @@ void CA_CacheScreen (int chunk)
     CAL_HuffExpand((byte *) source, pic, expanded, grhuffman);
     free(bigbufferseg);
 
-draw:
     vbuf = VL_LockSurface(curSurface);
-    if(vbuf != NULL)
+    if(vbuf != NULL && scaleFactor == 1)
+    {
+        VL_PlanarToLinear(pic, 320, 200, vbuf, curPitch);
+        VL_UnlockSurface(curSurface);
+    }
+    else if(vbuf != NULL)
     {
         for(y = 0, scy = 0; y < 200; y++, scy += scaleFactor)
         {

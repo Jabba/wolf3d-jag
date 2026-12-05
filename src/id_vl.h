@@ -94,6 +94,7 @@ void VL_ClearScreen(int color);
 
 void VL_MungePic                (byte *source, unsigned width, unsigned height);
 void VL_DrawPicBare             (int x, int y, byte *pic, int width, int height);
+void VL_PlanarToLinear(const byte *source, int width, int height, byte *dest, unsigned pitch);
 void VL_MemToLatch              (byte *source, int width, int height,
                                     surface_t *destSurface, int x, int y);
 void VL_ScreenToScreen          (surface_t *source, surface_t *dest);

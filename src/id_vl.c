@@ -256,6 +256,28 @@ void VL_GetPalette (wlcolor_t *palette)
 =================
 */
 
+// wolf3d-jag: fade_tab[255 + d] = d * i / steps for d = -255..255, made
+// with additions: the fades did 768 32-bit multiplies and divisions per
+// step, which are library calls on the 68000 (a fade took 2-3 s there)
+static int16_t fade_tab[511];
+
+static void FadeTable (int i, int steps)
+{
+    int d, q = 0, r = 0;
+    fade_tab[255] = 0;
+    for (d = 1; d <= 255; d++)
+    {
+        r += i;
+        while (r >= steps)
+        {
+            r -= steps;
+            q++;
+        }
+        fade_tab[255 + d] = q;
+        fade_tab[255 - d] = -q;     // C division truncates towards zero
+    }
+}
+
 void VL_FadeOut (int start, int end, int red, int green, int blue, int steps)
 {
 	int		    i,j,orig,delta;
@@ -276,17 +298,18 @@ void VL_FadeOut (int start, int end, int red, int green, int blue, int steps)
 	{
 		origptr = &palette1[start];
 		newptr = &palette2[start];
+		FadeTable(i, steps);
 		for (j=start;j<=end;j++)
 		{
 			orig = origptr->r;
 			delta = red-orig;
-			newptr->r = orig + delta * i / steps;
+			newptr->r = orig + fade_tab[255 + delta];
 			orig = origptr->g;
 			delta = green-orig;
-			newptr->g = orig + delta * i / steps;
+			newptr->g = orig + fade_tab[255 + delta];
 			orig = origptr->b;
 			delta = blue-orig;
-			newptr->b = orig + delta * i / steps;
+			newptr->b = orig + fade_tab[255 + delta];
 			origptr++;
 			newptr++;
 		}
@@ -324,14 +347,15 @@ void VL_FadeIn (int start, int end, wlcolor_t *palette, int steps)
 //
 	for (i=0;i<steps;i++)
 	{
+		FadeTable(i, steps);
 		for (j=start;j<=end;j++)
 		{
 			delta = palette[j].r-palette1[j].r;
-			palette2[j].r = palette1[j].r + delta * i / steps;
+			palette2[j].r = palette1[j].r + fade_tab[255 + delta];
 			delta = palette[j].g-palette1[j].g;
-			palette2[j].g = palette1[j].g + delta * i / steps;
+			palette2[j].g = palette1[j].g + fade_tab[255 + delta];
 			delta = palette[j].b-palette1[j].b;
-			palette2[j].b = palette1[j].b + delta * i / steps;
+			palette2[j].b = palette1[j].b + fade_tab[255 + delta];
 		}
 
 		VL_SetPalette(palette2, true);
@@ -505,6 +529,24 @@ void VL_BarScaledCoord (int scx, int scy, int scwidth, int scheight, int color)
 =================
 */
 
+// wolf3d-jag: a planar picture (plane p holds the columns p, p+4, ...) to
+// a linear buffer, with row pointers: the index arithmetic of the loops it
+// replaces did 32-bit multiplies per pixel (library calls on the 68000)
+void VL_PlanarToLinear(const byte *source, int width, int height,
+    byte *dest, unsigned pitch)
+{
+    int qw = width >> 2;
+    for(int j = 0; j < height; j++, dest += pitch)
+    {
+        for(int p = 0; p < 4; p++)
+        {
+            const byte *s = source + p * qw * height + j * qw;
+            for(int i = p; i < width; i += 4)
+                dest[i] = *s++;
+        }
+    }
+}
+
 void VL_MemToLatch(byte *source, int width, int height,
     surface_t *destSurface, int x, int y)
 {
@@ -520,14 +562,8 @@ void VL_MemToLatch(byte *source, int width, int height,
 
     pitch = destSurface->pitch;
     ptr += y * pitch + x;
-    for(ysrc = 0; ysrc < height; ysrc++)
-    {
-        for(xsrc = 0; xsrc < width; xsrc++)
-        {
-            ptr[ysrc * pitch + xsrc] = source[(ysrc * (width >> 2) + (xsrc >> 2))
-                + (xsrc & 3) * (width >> 2) * height];
-        }
-    }
+    VL_PlanarToLinear(source, width, height, ptr, pitch);
+    (void) xsrc; (void) ysrc;
     VL_UnlockSurface(destSurface);
 }
 
@@ -558,22 +594,7 @@ void VL_MemToScreenScaledCoord (byte *source, int width, int height, int destx, 
     if(ptr == NULL) return;
 
     if(scaleFactor == 1)
-    {
-        // planar source: plane p holds the columns p, p+4, ...; row
-        // pointers instead of a multiply per pixel (see VL_LatchToScreen...)
-        int qw = width >> 2;
-        unsigned pitch = curPitch;
-        for(j = 0; j < height; j++)
-        {
-            byte *d = ptr + (desty + j) * pitch + destx;
-            for(int p = 0; p < 4; p++)
-            {
-                const byte *s = source + p * qw * height + j * qw;
-                for(i = p; i < width; i += 4)
-                    d[i] = *s++;
-            }
-        }
-    }
+        VL_PlanarToLinear(source, width, height, ptr + desty * curPitch + destx, curPitch);
     else
     for(j = 0, scj = 0; j < height; j++, scj += scaleFactor)
     {
