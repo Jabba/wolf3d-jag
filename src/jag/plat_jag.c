@@ -37,24 +37,31 @@ void plat_init(void)
 
 /* ---- 3D view: walls and sprites drawn by the GPU (src/jag/gpu_walls.s) - */
 
+/* The buffer that posted commands draw into (plat_screen_lock) */
+static const uint8_t *gpu_dst;
+
+/* Queue a GPU command (jag_gpu_post): the GPU runs it after the ones
+ * before it, while the 68000 goes on. arg5/result: cmd 4 only. */
 static void gpu_command(uint32_t cmd, const void *table, int n, uint8_t *vbuf,
-                        int pitch, int viewheight)
+                        int pitch, int viewheight, uint32_t arg5, uint32_t result)
 {
+    uint32_t a[6];
     jag_blit_wait();                    /* the view is cleared first */
-    jag_gpu_wait(&jag_mailbox.cmd);     /* previous command still running */
-    jag_mailbox.arg[0] = (uint32_t)table;
-    jag_mailbox.arg[1] = (uint32_t)n;
-    jag_mailbox.arg[2] = (uint32_t)vbuf;
-    jag_mailbox.arg[3] = (uint32_t)pitch;
-    jag_mailbox.arg[4] = (uint32_t)viewheight;
+    a[0] = (uint32_t)table;
+    a[1] = (uint32_t)n;
+    a[2] = (uint32_t)vbuf;
+    a[3] = (uint32_t)pitch;
+    a[4] = (uint32_t)viewheight;
+    a[5] = arg5;
+    gpu_dst = vbuf;
     __asm__ volatile ("" ::: "memory"); /* the table is complete */
-    jag_mailbox.cmd = cmd;              /* no wait: see plat_gpu_sync */
+    jag_gpu_post(cmd, a, result);       /* no wait: see plat_gpu_sync */
 }
 
 void plat_gpu_sync(void)
 {
     jag_blit_wait();                    /* a view clear (plat_clear_view) */
-    jag_gpu_wait(&jag_mailbox.cmd);
+    jag_gpu_idle_wait();                /* every queued command has run */
     __asm__ volatile ("" ::: "memory");
 }
 
@@ -142,7 +149,7 @@ void plat_draw_floor(const plat_floor_t *f)
     c.pitch = w;
     plat_draw_floor_c(&c);
 #endif
-    gpu_command(5, f, 0, f->vbuf, f->pitch, f->viewheight);
+    gpu_command(5, f, 0, f->vbuf, f->pitch, f->viewheight, 0, 0);
 #ifdef JAG_FLOOR_CHECK
     /* compare where the C version draws: rows y0.. below and above the
      * middle, columns not covered by the walls (drawn after the floor) */
@@ -182,13 +189,9 @@ void plat_draw_shapes(const plat_shape_t *s, int n, const int32_t *wallheight,
 {
     if (n <= 0)
         return;
-    jag_gpu_wait(&jag_mailbox.cmd);
-    jag_mailbox.arg[5] = (uint32_t)wallheight;
-    jag_mailbox.result = (uint32_t)viewwidth;   /* cmd 4 reads it as input */
-    gpu_command(4, s, n, vbuf, pitch, viewheight);
-    /* the floor has run (cmd 4 is accepted after it): copy the raycast back
-     * now, while the GPU draws the shapes (their code lies below) */
-    raycast_restore();
+    /* cmd 4 reads arg[5] and result (viewwidth) as input */
+    gpu_command(4, s, n, vbuf, pitch, viewheight, (uint32_t)wallheight,
+                (uint32_t)viewwidth);
 }
 
 void plat_clear_map(uint8_t *map)
@@ -249,13 +252,14 @@ void plat_raycast(plat_raycast_t *r)
     c.spotvis = vis; c.cols = cols; c.wallheight = wh;
     plat_raycast_c(&c);
 #endif
+    jag_gpu_idle_wait();                /* the GPU only: the Blitter may
+                                           still clear the view */
     if (floor_loaded)
     {
-        raycast_restore();              /* the GPU may still draw sprites */
+        raycast_restore();              /* over the floor code: the GPU
+                                           is idle */
         jag_blit_wait();                /* the raycast code is back */
     }
-    jag_gpu_wait(&jag_mailbox.cmd);     /* the GPU only: the Blitter may
-                                           still clear the view */
     __asm__ volatile ("" ::: "memory");
     jag_mailbox.arg[0] = (uint32_t)r;
     __asm__ volatile ("" ::: "memory");
@@ -301,7 +305,7 @@ void plat_draw_walls(const plat_wallcol_t *cols, int n, uint8_t *vbuf,
                      int pitch, int viewheight)
 {
     if (n > 0)
-        gpu_command(1, cols, n, vbuf, pitch, viewheight);
+        gpu_command(1, cols, n, vbuf, pitch, viewheight, 0, 0);
 }
 
 void plat_shutdown(void)
@@ -394,9 +398,11 @@ void plat_view_show(void)
     jag_flip_view(view_screen, view_x, view_y, view_w, view_h);
 }
 
-static void view_sync(const uint8_t *p)
+static void view_sync(const uint8_t *p, int x, int y, int w, int h)
 {
-    if (view_unsynced && p == view_screen)
+    if (view_unsynced && p == view_screen
+        && x < view_x + view_w && view_x < x + w
+        && y < view_y + view_h && view_y < y + h)
     {
         unsigned ofs = view_y * JAG_SCREENW + view_x;
         plat_gpu_sync();
@@ -405,15 +411,22 @@ static void view_sync(const uint8_t *p)
     }
 }
 
-void plat_screen_lock(const uint8_t *p)
+void plat_screen_lock(const uint8_t *p, int x, int y, int w, int h)
 {
-    view_sync(p);
+    /* Blitter fills (plat_fill) finish first; the GPU only when its
+     * queued commands draw into p (not in view mode: the view has a
+     * buffer of its own), so the game logic can update the status bar
+     * while the GPU draws the view */
+    jag_blit_wait();
+    if (gpu_dst >= p && gpu_dst < p + JAG_SCREENW * 200)
+        plat_gpu_sync();
+    view_sync(p, x, y, w, h);
 }
 
 void plat_present(const uint8_t *pixels)
 {
     plat_gpu_sync();
-    view_sync(pixels);
+    view_sync(pixels, 0, 0, JAG_SCREENW, 200);
     uint8_t *back = jag_backbuffer();
 #ifdef JAG_NO_BLITTER
     memcpy(back, pixels, JAG_SCREENW * JAG_SCREENH);

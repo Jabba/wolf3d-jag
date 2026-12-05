@@ -47,12 +47,14 @@ void     plat_read_screen(uint8_t *pixels);
  * the screen to draw the next 3D frame's rectangle x, y, w, h into, or NULL
  * (then draw into the screen as usual). plat_view_show: show screen with
  * that rectangle over it. plat_screen_lock: the game is about to use the
- * buffer p (VL_LockSurface); if it is the screen, its view rectangle gets
- * the newest 3D frame first. Host: NULL / nothing. */
+ * rectangle x, y, w, h of buffer p (VL_LockSurface): waits for asynchronous
+ * drawing into p, and if p is the screen and the rectangle overlaps the
+ * view, the view rectangle gets the newest 3D frame first.
+ * Host: NULL / plat_gpu_sync. */
 uint8_t *plat_view_begin(const uint8_t *screen, int x, int y, int w, int h);
 void     plat_view_end(void);       /* the frame begun is complete */
 void     plat_view_show(void);
-void     plat_screen_lock(const uint8_t *p);
+void     plat_screen_lock(const uint8_t *p, int x, int y, int w, int h);
 /* Set all 256 palette entries; takes effect on the next plat_present(). */
 void     plat_set_palette(const wlcolor_t *pal);
 

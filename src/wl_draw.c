@@ -288,7 +288,8 @@ enum { PR_CLEAR, PR_WALLS, PR_SPRITES, PR_WEAPON, PR_FLIP, PR_TOTAL, PR_POSTS, P
        PR_VIS, PR_SETUP, PR_RAY, PR_FLOOR, PR_LOGIC, PR_NUM };
 static uint32_t prof_end;
 static uint32_t prof_acc[PR_NUM], prof_avg[PR_NUM], prof_t, prof_frame;
-uint32_t prof_frames, prof_time;   // frames drawn (read by emulator scripts)
+uint32_t prof_frames, prof_time, prof_logic;   // frames, total and logic time (read by emulator scripts)
+volatile uint8_t prof_in3d;        // 1 inside ThreeDRefresh (PC sampling scripts)
 static int prof_n;
 #define PROF_START()  (prof_t = plat_prof_us())
 #define PROF_MARK(s)  do { uint32_t t_ = plat_prof_us(); prof_acc[s] += t_ - prof_t; prof_t = t_; } while (0)
@@ -1705,11 +1706,13 @@ void    ThreeDRefresh (void)
     byte *screen, *target;
 #ifdef WOLF_PROFILE
     uint32_t frame_start = plat_prof_us();
+    prof_in3d = 1;
     if (prof_frame)
     {
         prof_acc[PR_TOTAL] += frame_start - prof_frame;
         prof_time += frame_start - prof_frame;
         prof_acc[PR_LOGIC] += frame_start - prof_end;
+        prof_logic += frame_start - prof_end;
     }
     prof_frame = frame_start;
     prof_frames++;
@@ -1729,7 +1732,9 @@ void    ThreeDRefresh (void)
             screen = screenBuffer->pixels;
             if (viewpending)
                 screenBuffer->pixels = viewpending;
+#ifndef WOLF_PROFILE_QUIET   // no overlay (PC sampling runs)
             ProfileOverlay();
+#endif
             screenBuffer->pixels = screen;
             prof_frame += plat_prof_us() - t0;  // not part of the frame time
             PROF_START();
@@ -1883,6 +1888,7 @@ void    ThreeDRefresh (void)
             prof_n = 0;
         }
         prof_end = plat_prof_us();
+        prof_in3d = 0;
 #endif
     }
 

@@ -51,6 +51,8 @@ uint8_t *jag_framebuffer(void);
 uint8_t *jag_backbuffer(void);
 void     jag_flip(void);
 void     jag_gpu_wait(volatile uint32_t *busy);
+void     jag_gpu_post(uint32_t cmd, const uint32_t *arg, uint32_t result);
+void     jag_gpu_idle_wait(void);
 void     jag_wait_flip(void);
 void     jag_flip_view(const uint8_t *screen, int x, int y, int w, int h);
 const uint8_t *jag_shown_view(int *x, int *y, int *w, int *h);

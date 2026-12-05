@@ -368,7 +368,7 @@ void VL_Plot (int x, int y, int color)
             && y >= 0 && (unsigned) y < screenHeight
             && "VL_Plot: Pixel out of bounds!");
 
-    ptr = VL_LockSurface(curSurface);
+    ptr = VL_LockSurfaceRect(curSurface, x, y, 1, 1);
     if(ptr == NULL) return;
 
     ptr[y * curPitch + x] = color;
@@ -420,7 +420,7 @@ void VL_Hlin (unsigned x, unsigned y, unsigned width, int color)
             && y >= 0 && y < screenHeight
             && "VL_Hlin: Destination rectangle out of bounds!");
 
-    ptr = VL_LockSurface(curSurface);
+    ptr = VL_LockSurfaceRect(curSurface, x, y, width, 1);
     if(ptr == NULL) return;
 
     memset(ptr + y * curPitch + x, color, width);
@@ -445,7 +445,7 @@ void VL_Vlin (int x, int y, int height, int color)
 			&& y >= 0 && (unsigned) y + height <= screenHeight
 			&& "VL_Vlin: Destination rectangle out of bounds!");
 
-	ptr = VL_LockSurface(curSurface);
+	ptr = VL_LockSurfaceRect(curSurface, x, y, 1, height);
 	if(ptr == NULL) return;
 
 	ptr += y * curPitch + x;
@@ -476,7 +476,7 @@ void VL_BarScaledCoord (int scx, int scy, int scwidth, int scheight, int color)
 			&& scy >= 0 && (unsigned) scy + scheight <= screenHeight
 			&& "VL_BarScaledCoord: Destination rectangle out of bounds!");
 
-	ptr = VL_LockSurface(curSurface);
+	ptr = VL_LockSurfaceRect(curSurface, scx, scy, scwidth, scheight);
 	if(ptr == NULL) return;
 
 	ptr += scy * curPitch + scx;
@@ -554,9 +554,27 @@ void VL_MemToScreenScaledCoord (byte *source, int width, int height, int destx, 
             && desty >= 0 && desty + height * scaleFactor <= screenHeight
             && "VL_MemToScreenScaledCoord: Destination rectangle out of bounds!");
 
-    ptr = VL_LockSurface(curSurface);
+    ptr = VL_LockSurfaceRect(curSurface, destx, desty, width * scaleFactor, height * scaleFactor);
     if(ptr == NULL) return;
 
+    if(scaleFactor == 1)
+    {
+        // planar source: plane p holds the columns p, p+4, ...; row
+        // pointers instead of a multiply per pixel (see VL_LatchToScreen...)
+        int qw = width >> 2;
+        unsigned pitch = curPitch;
+        for(j = 0; j < height; j++)
+        {
+            byte *d = ptr + (desty + j) * pitch + destx;
+            for(int p = 0; p < 4; p++)
+            {
+                const byte *s = source + p * qw * height + j * qw;
+                for(i = p; i < width; i += 4)
+                    d[i] = *s++;
+            }
+        }
+    }
+    else
     for(j = 0, scj = 0; j < height; j++, scj += scaleFactor)
     {
         for(i = 0, sci = 0; i < width; i++, sci += scaleFactor)
@@ -598,7 +616,7 @@ void VL_MemToScreenPartScaledCoord (byte *source, int origwidth, int origheight,
             && desty >= 0 && desty + height * scaleFactor <= screenHeight
             && "VL_MemToScreenScaledCoord: Destination rectangle out of bounds!");
 
-    ptr = VL_LockSurface(curSurface);
+    ptr = VL_LockSurfaceRect(curSurface, destx, desty, width * scaleFactor, height * scaleFactor);
     if(ptr == NULL) return;
 
     for(j = 0, scj = 0; j < height; j++, scj += scaleFactor)
@@ -648,9 +666,20 @@ void VL_LatchToScreenScaledCoord(surface_t *source, int xsrc, int ysrc,
 
         srcPitch = source->pitch;
 
-        dest = VL_LockSurface(curSurface);
+        dest = VL_LockSurfaceRect(curSurface, scxdest, scydest, width * scaleFactor, height * scaleFactor);
         if(dest == NULL) return;
 
+        if(scaleFactor == 1)
+        {
+            // one row at a time: byte stores may alias curPitch, which made
+            // the loop below redo a 32-bit multiply for every pixel
+            unsigned pitch = curPitch;
+            src += ysrc * srcPitch + xsrc;
+            dest += scydest * pitch + scxdest;
+            for(j = 0; j < height; j++, src += srcPitch, dest += pitch)
+                memcpy(dest, src, width);
+        }
+        else
         for(j = 0, scj = 0; j < height; j++, scj += scaleFactor)
         {
             for(i = 0, sci = 0; i < width; i++, sci += scaleFactor)

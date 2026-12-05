@@ -116,7 +116,8 @@ uint8_t *plat_view_begin(const uint8_t *screen, int x, int y, int w, int h)
 
 void plat_view_end(void) { }
 void plat_view_show(void) { }
-void plat_screen_lock(const uint8_t *p) { (void) p; }
+void plat_screen_lock(const uint8_t *p, int x, int y, int w, int h)
+{ (void) p; (void) x; (void) y; (void) w; (void) h; plat_gpu_sync(); }
 
 void plat_read_screen(uint8_t *pixels)
 {

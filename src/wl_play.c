@@ -1330,6 +1330,8 @@ void PlayLoop (void)
     }
     while (!playstate && !startgame);
 
+    plat_gpu_sync();    // wolf3d-jag: queued 3D drawing reads level data
+
     if (playstate != ex_died)
         FinishPaletteShifts ();
 }

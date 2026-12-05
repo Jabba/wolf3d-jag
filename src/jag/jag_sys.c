@@ -106,6 +106,8 @@ extern void jag_exc_2(void), jag_exc_3(void), jag_exc_4(void), jag_exc_5(void),
             jag_exc_10(void), jag_exc_11(void), jag_exc_24(void), jag_exc_0(void);
 
 static uint16_t int1_enabled;
+static volatile uint8_t gpuq_n;         /* GPU command queue (jag_gpu_post) */
+static void gpuq_start(void);
 
 void jag_irq(void)
 {
@@ -120,8 +122,12 @@ void jag_irq(void)
         pending |= C_JERENA;
     }
 
-    /* C_GPUENA: the GPU went idle (gpu_walls.s, wait). Nothing to do: it
-     * wakes the 68000 from STOP in jag_gpu_wait. */
+    /* C_GPUENA: the GPU went idle (gpu_walls.s, wait): start the next
+     * queued command. Checked on every interrupt, so a lost GPU interrupt
+     * only delays the queue. The interrupt also wakes the 68000 from STOP
+     * in jag_gpu_wait. */
+    if (gpuq_n)
+        gpuq_start();
     if (pending & C_VIDENA)
     {
         if (flip_pending)
@@ -390,6 +396,78 @@ void jag_gpu_wait(volatile uint32_t *busy)
     {
         __asm__ volatile ("move.w #0x2700,%%sr" ::: "cc", "memory");
         if (!*busy)
+            break;
+        __asm__ volatile ("stop #0x2000" ::: "cc", "memory");
+    }
+    __asm__ volatile ("move.w #0x2000,%%sr" ::: "cc", "memory");
+#endif
+}
+
+/* GPU command queue. A command posted while the GPU is busy waits here and
+ * the GPU-idle interrupt starts it (jag_irq), so the 68000 goes on with
+ * its own work (sprite setup, the next tics) instead of sleeping in
+ * jag_gpu_wait. The 68000 only touches the queue with interrupts masked. */
+#define GPUQ_LEN 4
+static struct { uint32_t cmd, arg[6], result; } gpuq[GPUQ_LEN];
+static volatile uint8_t gpuq_head;
+
+/* start queued commands while the GPU is idle; interrupts masked */
+static void gpuq_start(void)
+{
+    while (gpuq_n && !jag_mailbox.cmd)
+    {
+        const uint32_t *e = &gpuq[gpuq_head].cmd;
+        for (int i = 0; i < 6; i++)
+            jag_mailbox.arg[i] = e[1 + i];
+        jag_mailbox.result = e[7];
+        __asm__ volatile ("" ::: "memory");
+        jag_mailbox.cmd = e[0];
+        gpuq_head = (gpuq_head + 1) & (GPUQ_LEN - 1);
+        gpuq_n--;
+    }
+}
+
+/* Post a GPU command (arg[0..5], result as the GPU reads them). Everything
+ * it reads must stay unchanged until jag_gpu_idle_wait. */
+void jag_gpu_post(uint32_t cmd, const uint32_t *arg, uint32_t result)
+{
+    for (;;)
+    {
+        __asm__ volatile ("move.w #0x2700,%%sr" ::: "cc", "memory");
+        gpuq_start();
+        if (gpuq_n < GPUQ_LEN)
+            break;
+        __asm__ volatile ("stop #0x2000" ::: "cc", "memory");   /* full */
+    }
+    int t = (gpuq_head + gpuq_n) & (GPUQ_LEN - 1);
+    gpuq[t].cmd = cmd;
+    for (int i = 0; i < 6; i++)
+        gpuq[t].arg[i] = arg[i];
+    gpuq[t].result = result;
+    gpuq_n++;
+    gpuq_start();                       /* at once if the GPU is idle */
+    __asm__ volatile ("move.w #0x2000,%%sr" ::: "cc", "memory");
+}
+
+/* Wait until the queue is empty and the GPU idle (see jag_gpu_wait) */
+void jag_gpu_idle_wait(void)
+{
+#ifdef JAG_GPU_POLL
+    for (;;)
+    {
+        __asm__ volatile ("move.w #0x2700,%%sr" ::: "cc", "memory");
+        gpuq_start();
+        int busy = gpuq_n || jag_mailbox.cmd;
+        __asm__ volatile ("move.w #0x2000,%%sr" ::: "cc", "memory");
+        if (!busy)
+            break;
+    }
+#else
+    for (;;)
+    {
+        __asm__ volatile ("move.w #0x2700,%%sr" ::: "cc", "memory");
+        gpuq_start();
+        if (!gpuq_n && !jag_mailbox.cmd)
             break;
         __asm__ volatile ("stop #0x2000" ::: "cc", "memory");
     }

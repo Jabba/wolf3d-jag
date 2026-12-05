@@ -59,11 +59,19 @@ void       VL_Flip          (void);
 void       VL_Present       (const byte *pixels);
 extern byte vl_shown[PLAT_SCREENWIDTH * PLAT_SCREENHEIGHT];
 
-// waits for asynchronous (GPU) drawing first: the caller may touch the view
+// waits for asynchronous (GPU) drawing into the surface first
+// (plat_screen_lock): the caller may touch the view
 static inline byte *VL_LockSurface(surface_t *surface)
 {
-    plat_gpu_sync();
-    plat_screen_lock(surface->pixels);
+    plat_screen_lock(surface->pixels, 0, 0, PLAT_SCREENWIDTH, PLAT_SCREENHEIGHT);
+    return surface->pixels;
+}
+
+// the same, for code that only touches the rectangle x, y, w, h (the
+// status bar does not need the newest 3D view in the screen buffer)
+static inline byte *VL_LockSurfaceRect(surface_t *surface, int x, int y, int w, int h)
+{
+    plat_screen_lock(surface->pixels, x, y, w, h);
     return surface->pixels;
 }
 
