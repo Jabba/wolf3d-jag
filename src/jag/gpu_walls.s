@@ -1597,6 +1597,7 @@ bt_sn:					; xintbuf = xint - ((xstep*(64-pos))>>6)
 	move	r17,r0
 	sharq	#16,r0
 	load	(r14+PW_FTX),r23
+	movei	#bt_done,r31		; again: MULN used r31
 	cmp	r23,r0
 	jump	NE,(r31)		; not the pushwall's back
 	nop

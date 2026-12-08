@@ -1556,10 +1556,26 @@ int RaycastTest (char *report, int size)
                 } while ((tx < 1 || ty < 1 || tx > MAPSIZE-2 || ty > MAPSIZE-2
                           || (tilemap[tx][ty] && tilemap[tx][ty] != 64)
                           || (tilemap[tx][ty] & 0x80)) && ++tries < 100);
+                // the first view of each position stands in the block's
+                // back tile, in the part the block has already left (the
+                // case where the player follows the wall)
+                int back = v == 0 && pos > 0;
+                if (back)
+                    tx = px, ty = py, tries = 0;
                 if (tries < 100)
                 {
                     player->x = ((int32_t) tx << TILESHIFT) + 0x2000 + (int32_t) rt_rand(0xc000);
                     player->y = ((int32_t) ty << TILESHIFT) + 0x2000 + (int32_t) rt_rand(0xc000);
+                    if (back)
+                    {
+                        // halfway into the part that is free: pos/64 of the
+                        // tile, on the side the block came from
+                        int32_t free = (int32_t) pos << 10, mid = free / 2;
+                        if (d == 0) player->y = ((int32_t) (ty + 1) << TILESHIFT) - mid;
+                        if (d == 1) player->x = ((int32_t) tx << TILESHIFT) + mid;
+                        if (d == 2) player->y = ((int32_t) ty << TILESHIFT) + mid;
+                        if (d == 3) player->x = ((int32_t) (tx + 1) << TILESHIFT) - mid;
+                    }
                     player->angle = (short) rt_rand(ANGLES);
                     CalcViewVariables();
                     xpartialdown = viewx&(TILEGLOBAL-1);

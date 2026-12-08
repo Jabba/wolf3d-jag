@@ -100,7 +100,11 @@ watchpoints). About 20 s of console time per minute of host time; use
 `make jag-fast` (no intro/title screens, demos at once) for debugging runs.
 JagMCP found two bugs that BigPEmu/VJ hid: the even `VI`, and GPU cmd 4
 reading `wallheight` from the wrong mailbox slot (VJ's low RAM happened to
-hold small values, so every sprite passed the wall test there).
+hold small values, so every sprite passed the wall test there). It also
+showed where the GPU raycast ran off into main RAM (crashing BigPEmu):
+with the player in the back tile of a north/south moving pushwall, `bt_sn`
+jumped through r31 after the `MULN` macro had overwritten it (E1M1, the
+wall to the secret elevator; the raycast test now always covers that tile).
 
 ## Verified
 
