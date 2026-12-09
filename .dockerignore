@@ -1,0 +1,15 @@
+# Build context for the Dockerfile: source only, never game data or ROMs.
+.git
+.claude
+build/
+data/
+Wolf3d_MOD/
+**/*.[wW][lL]1
+**/*.[wW][lL]6
+**/*.[sS][oO][dD]
+**/*.[sS][dD][mM]
+**/*.j64
+**/*.rom
+**/*.jag
+**/*.abs
+**/*.cof

@@ -4,6 +4,9 @@
 #   m68k-elf binutils + gcc (C only, default CPU 68000) + newlib, rmac, rln.
 # No root needed. GMP/MPFR/MPC are built in-tree via gcc's download_prerequisites.
 # Usage: tools/toolchain/build-toolchain.sh [PREFIX]
+# Environment: JOBS, WORK (build directory), RMAC_URL / RLN_URL (another git
+# remote or a local clone; the pinned revisions are checked out either way),
+# JRISC_TOOLS (default "rmac rln"; the build only needs rmac; empty: neither).
 set -euo pipefail
 
 PREFIX="${1:-$HOME/jaguar/toolchain}"
@@ -14,10 +17,11 @@ TARGET=m68k-elf
 BINUTILS_VER=2.46.1
 GCC_VER=15.3.0
 NEWLIB_VER=4.6.0.20260123
-RMAC_URL=http://tiddly.mooo.com:5000/rmac/rmac.git
+RMAC_URL=${RMAC_URL:-http://tiddly.mooo.com:5000/rmac/rmac.git}
 RMAC_REV=4ec500c724c2a63a25de142c08f909cc306493cc   # rmac 2.4.4
-RLN_URL=http://tiddly.mooo.com:5000/rln/rln.git
+RLN_URL=${RLN_URL:-http://tiddly.mooo.com:5000/rln/rln.git}
 RLN_REV=f9a03fe338b3b9c60503edae76ee40d84fc17355    # rln 1.7.x
+JRISC_TOOLS=${JRISC_TOOLS-rmac rln}
 
 mkdir -p "$WORK" "$PREFIX"
 cd "$WORK"
@@ -62,8 +66,8 @@ mkdir -p build-newlib && cd build-newlib
 make -j"$JOBS" && make install
 cd ..
 
-echo "== rmac / rln"
-for t in rmac rln; do
+echo "== $JRISC_TOOLS"
+for t in $JRISC_TOOLS; do
     url_var="${t^^}_URL"; rev_var="${t^^}_REV"
     [ -d "$t" ] || git clone -q "${!url_var}" "$t"
     (cd "$t" && git checkout -q "${!rev_var}" && make -s -j"$JOBS" && install -m755 "$t" "$PREFIX/bin/")
