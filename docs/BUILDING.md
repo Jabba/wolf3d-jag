@@ -43,7 +43,9 @@ tools/toolchain/build-toolchain.sh            # installs to ~/jaguar/toolchain
 # or: tools/toolchain/build-toolchain.sh /opt/jaguar
 ```
 
-Takes ~20–40 minutes. Versions are pinned at the top of the script. The
+Takes ~20–40 minutes. Versions are pinned at the top of the script
+(`RMAC_URL`/`RLN_URL` select another remote or a local clone; the default
+server asked for a login as of 2026-12-09, see "Docker build" below). The
 Makefile looks for the toolchain in `~/jaguar/toolchain`; override with
 `make JAGTC=/path/to/prefix`.
 
@@ -91,6 +93,29 @@ make rom DATA=path/to/your/wolf3d/files    # -> build/wolf3d-wl1.j64
 version against the known checksums (shareware v1.4; it warns about other
 versions) and links them into `build/data/`. Only WL1 builds so far; WL6 and
 Spear of Destiny data are recognised and refused with a message.
+
+### Docker build (no local toolchain)
+
+Everything in one container, from your shareware data to the ROM:
+
+```sh
+tools/docker-rom.sh path/to/your/wolf3d/files [outdir]   # -> build/docker/wolf3d-wl1.j64
+```
+
+The first run builds the cross toolchain inside the image (a few minutes to
+half an hour depending on the CPU, cached afterwards). The data directory
+is mounted read-only when the container runs and never copied into the image (`.dockerignore` also keeps
+`data/`, game files and ROMs out of the build context). Only the shareware
+episode (WL1) is accepted, and textured floors/ceilings are not built
+(`FLOORS` is forced off).
+
+rmac comes from the [jaguar-sdk](https://github.com/cubanismo/jaguar-sdk)
+image (`cubanismo/jaguar-sdk`, pinned by digest in the `Dockerfile`): the
+upstream rmac server (`tiddly.mooo.com`) asked for a login as of 2026-12-09,
+and the SDK pins the same rmac revision (2.4.4, `4ec500c7`). Its binary
+produces a byte-identical ROM (checked 2026-12-09). To build rmac from a
+local clone instead: `RMAC_SRC=~/jaguar/toolchain-build/rmac
+tools/docker-rom.sh ...`. rln is not in the image (the build doesn't use it).
 
 The toolchain smoke test:
 

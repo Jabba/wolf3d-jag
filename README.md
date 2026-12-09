@@ -29,6 +29,96 @@ files, in any upper/lower case:
 
 ## Building
 
+There are two ways to build the ROM: in Docker (nothing to install but
+Docker), or with a native cross toolchain on Linux.
+
+### With Docker (step by step)
+
+The Docker build compiles the cross toolchain and the game inside a
+container and writes the finished ROM to a folder on your computer. It
+builds the shareware episode without textured floors and ceilings (the
+shareware data has no textures for them).
+
+**1. Install Docker.** Docker Engine 23 or newer (or Docker Desktop) with
+BuildKit, which is the default since version 23. Check it with:
+
+```sh
+docker version
+docker buildx version
+```
+
+On Linux, run Docker as your own user (add yourself to the `docker` group,
+or use rootless Docker) rather than with `sudo`, so the ROM belongs to you.
+
+**2. Get the source.**
+
+```sh
+git clone https://github.com/Jabba/wolf3d-jag.git
+cd wolf3d-jag
+```
+
+**3. Put your shareware files in a folder.** Unpack the shareware episode
+(version 1.4, see [Supported data](#supported-data)) anywhere, for example
+`~/games/wolf3d`. The folder must contain the eight `*.WL1` files listed
+above; other files in it are ignored, and the case of the names doesn't
+matter.
+
+**4. Build.** Pass the data folder, and optionally the folder the ROM
+should go to (default: `build/docker` in the repository):
+
+```sh
+tools/docker-rom.sh ~/games/wolf3d                 # -> build/docker/wolf3d-wl1.j64
+tools/docker-rom.sh ~/games/wolf3d ~/jaguar-roms   # -> ~/jaguar-roms/wolf3d-wl1.j64
+```
+
+This does the following:
+
+- `docker build` creates the image `wolf3d-jag-build`. It holds the m68k
+  cross compiler (built from source), the rmac assembler (taken from the
+  [jaguar-sdk](https://github.com/cubanismo/jaguar-sdk) image) and this
+  repository's source. The first build takes from a few minutes to half an
+  hour depending on your CPU, and downloads about 1 GB. Later builds reuse
+  the cached toolchain and take seconds to a minute.
+- `docker run` starts a throwaway container. Your data folder is mounted
+  read-only and is never copied into the image. The output folder is
+  mounted writable. The container checks the data version, builds the ROM
+  and copies it to the output folder, then exits and is removed.
+
+At the end the script prints where the ROM is:
+
+```
+ROM: /home/you/jaguar-roms/wolf3d-wl1.j64
+```
+
+**5. Use the ROM.** `wolf3d-wl1.j64` is a normal file on your computer:
+open it in [BigPEmu](https://www.richwhitehouse.com/jaguar/) or copy it to
+a flash cartridge (see [docs/BUILDING.md](docs/BUILDING.md), "Real
+hardware"). It contains the game data, so don't share it.
+
+**Rebuilding and cleaning up.** Run step 4 again after pulling new source:
+only the changed parts are rebuilt. `docker image rm wolf3d-jag-build`
+removes the image, and `docker builder prune` removes the cached toolchain
+build.
+
+**If something goes wrong:**
+
+| Message | Cause |
+|---|---|
+| `mount your Wolfenstein 3D shareware files at /data` | the data folder is empty |
+| `checkdata: ...: no game data found` | no `*.WL1` files in the data folder |
+| `checkdata: ...: missing VSWAP.WL1, ...` | some of the eight files are missing |
+| `checkdata: WL6 data found: ... is not supported yet` | full-version or Spear of Destiny data: only the shareware episode builds so far |
+| `checkdata: WARNING: unknown WL1 data version` | not shareware v1.4: the ROM is built but may not work |
+| `permission denied ... docker.sock` | your user may not run Docker (step 1) |
+| `unknown flag: --build-context` | Docker or buildx is too old (step 1) |
+
+Advanced: `RMAC_SRC=/path/to/rmac-clone` builds rmac from a local git
+clone instead of using the jaguar-sdk binary, and `IMAGE=name` sets the
+image name. Details in [docs/BUILDING.md](docs/BUILDING.md), "Docker
+build".
+
+### With a native toolchain
+
 On Linux (tested on Ubuntu 24.04), with the cross toolchain from
 [docs/BUILDING.md](docs/BUILDING.md):
 
@@ -38,9 +128,9 @@ make rom DATA=path/to/your/wolf3d/files   # -> build/wolf3d-wl1.j64
 ```
 
 `make rom` finds the data files, checks their version (it warns about
-unknown versions) and builds `build/wolf3d-wl1.j64`. Run it in
-[BigPEmu](https://www.richwhitehouse.com/jaguar/) or copy it to a flash
-cartridge.
+unknown versions) and builds `build/wolf3d-wl1.j64`. This route also
+builds the full engine options, for example textured floors and ceilings
+(`make rom FLOORS=1`, [docs/FLOORS.md](docs/FLOORS.md)).
 
 ## Controls
 
